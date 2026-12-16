@@ -1,0 +1,168 @@
+// Telephony provisioning: Twilio numbers → our pool → registered in Vapi → assigned to a business.
+// Runs as a "provision" pipeline run so each step's status, errors and retries show in the admin UI.
+import {
+  addStep, claimFreeNumber, createRun, getBusiness, listPhoneNumbers, numbersForBusiness, setVapiPhoneNumberId,
+  upsertSyncedNumber,
+} from "@cas/db";
+import { PipelineError, runInBackground, runStep, type StepResult } from "@cas/ingest";
+import type { PipelineRun, PipelineStep } from "@cas/shared";
+import { config } from "../config";
+
+const twilioAuth = () =>
+  `Basic ${Buffer.from(`${config.twilio.accountSid}:${config.twilio.authToken}`).toString("base64")}`;
+
+function requireTwilio() {
+  if (!config.twilio.accountSid || !config.twilio.authToken) {
+    throw new PipelineError("not_configured", "TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren't set on the server", false);
+  }
+}
+
+async function twilioGet<T>(path: string): Promise<T> {
+  requireTwilio();
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/${path}`, {
+    headers: { authorization: twilioAuth() },
+    signal: AbortSignal.timeout(20000),
+  });
+  const body = (await res.json()) as T & { message?: string };
+  if (!res.ok) throw new PipelineError(`twilio_${res.status}`, `Twilio: ${body.message ?? res.statusText}`, res.status >= 500 || res.status === 429);
+  return body;
+}
+
+/** All numbers owned on the Twilio account. */
+export async function listTwilioNumbers(): Promise<{ sid: string; phone_number: string; friendly_name: string }[]> {
+  const out: { sid: string; phone_number: string; friendly_name: string }[] = [];
+  let path: string | null = "IncomingPhoneNumbers.json?PageSize=100";
+  while (path) {
+    const page: { incoming_phone_numbers: typeof out; next_page_uri: string | null } = await twilioGet(path);
+    out.push(...page.incoming_phone_numbers);
+    path = page.next_page_uri ? page.next_page_uri.replace(/^.*\/Accounts\/[^/]+\//, "") : null;
+  }
+  return out;
+}
+
+/** Import a Twilio number into Vapi with no fixed assistant, so every call triggers assistant-request to us. */
+async function registerWithVapi(number: string, label: string, webhookUrl: string): Promise<string> {
+  const key = process.env.VAPI_API_KEY;
+  if (!key) throw new PipelineError("not_configured", "VAPI_API_KEY isn't set on the server", false);
+  requireTwilio();
+  const res = await fetch("https://api.vapi.ai/phone-number", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      provider: "twilio",
+      number,
+      twilioAccountSid: config.twilio.accountSid,
+      twilioAuthToken: config.twilio.authToken,
+      name: label.slice(0, 40),
+      server: {
+        url: webhookUrl,
+        ...(config.vapiWebhookToken ? { headers: { Authorization: `Bearer ${config.vapiWebhookToken}` } } : {}),
+      },
+    }),
+    signal: AbortSignal.timeout(20000),
+  });
+  const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string | string[] };
+  if (!res.ok || !body.id) {
+    const msg = Array.isArray(body.message) ? body.message.join("; ") : body.message;
+    throw new PipelineError(`vapi_${res.status}`, `Vapi: ${msg ?? res.statusText}`, res.status >= 500 || res.status === 429);
+  }
+  return body.id;
+}
+
+/**
+ * Provision run: sync Twilio numbers into the pool, register unregistered ones with Vapi,
+ * then (if a business is given) assign it a free number.
+ */
+export async function startProvision(businessId: string | null, webhookUrl: string, opts: { assign: boolean }): Promise<PipelineRun> {
+  const run = await createRun(businessId, "provision", { webhookUrl, assign: opts.assign });
+  runInBackground(run.id, async () => {
+    const sync = await addStep(run.id, businessId, "sync", "twilio");
+    await runStep(sync, async (): Promise<StepResult> => {
+      const numbers = await listTwilioNumbers();
+      let added = 0;
+      for (const n of numbers) if ((await upsertSyncedNumber(n.phone_number, n.sid, n.friendly_name)) === "added") added++;
+      return { output: { onTwilio: numbers.length, addedToPool: added } };
+    });
+
+    for (const n of (await listPhoneNumbers()).filter((p) => !p.vapi_phone_number_id && p.twilio_sid)) {
+      await registerStep(run.id, businessId, n.number, n.label ?? `CAS ${n.number}`, webhookUrl);
+    }
+
+    if (opts.assign && businessId) await assignStep(run.id, businessId);
+  });
+  return run;
+}
+
+async function registerStep(runId: string, businessId: string | null, number: string, label: string, webhookUrl: string, existing?: PipelineStep) {
+  const step = existing ?? (await addStep(runId, businessId, "register", number));
+  await runStep(step, async (): Promise<StepResult> => {
+    const id = await registerWithVapi(number, label, webhookUrl);
+    await setVapiPhoneNumberId(number, id);
+    return { output: { vapiPhoneNumberId: id } };
+  });
+}
+
+async function assignStep(runId: string, businessId: string, existing?: PipelineStep) {
+  const step = existing ?? (await addStep(runId, businessId, "assign", businessId));
+  await runStep(step, async (): Promise<StepResult> => {
+    const business = await getBusiness(businessId);
+    if (!business) throw new PipelineError("not_found", "Business no longer exists", false);
+    const existing = await numbersForBusiness(businessId);
+    if (existing.length) return { status: "skipped", output: { reason: "Business already has a number", numbers: existing.map((n) => n.number) } };
+
+    const isDemo = business.status === "demo";
+    const expiresAt = isDemo ? (business.demo_expires_at ?? new Date(Date.now() + 7 * 86400_000).toISOString()) : null;
+    const claimed = await claimFreeNumber(businessId, isDemo ? "demo" : "client", expiresAt);
+    if (!claimed) {
+      throw new PipelineError("pool_empty", "No free numbers: none unused, expired or inactive for 7+ days. Buy a number (Numbers → Buy UK number), then retry this step.", true);
+    }
+    return {
+      output: {
+        number: claimed.number, purpose: claimed.purpose, expiresAt, picked: claimed.reason,
+        ...(claimed.reclaimed_from ? { reclaimedFrom: claimed.reclaimed_from } : {}),
+      },
+    };
+  });
+}
+
+/** Retry failed provision steps in place (sync re-runs the whole provision without assigning). */
+export async function retryProvisionSteps(runId: string, steps: PipelineStep[], webhookUrl: string) {
+  runInBackground(runId, async () => {
+    for (const step of steps) {
+      if (step.stage === "assign" && step.business_id) await assignStep(runId, step.business_id, step);
+      else if (step.stage === "register") await registerStep(runId, step.business_id, step.target, `CAS ${step.target}`, webhookUrl, step);
+      else if (step.stage === "sync") {
+        await runStep(step, async (): Promise<StepResult> => {
+          const numbers = await listTwilioNumbers();
+          let added = 0;
+          for (const n of numbers) if ((await upsertSyncedNumber(n.phone_number, n.sid, n.friendly_name)) === "added") added++;
+          return { output: { onTwilio: numbers.length, addedToPool: added } };
+        });
+      }
+    }
+  });
+}
+
+/** Search and buy a UK local number on Twilio. Spends money: only called from an explicit, confirmed admin action. */
+export async function buyUkNumber(areaCode?: string): Promise<{ number: string; sid: string }> {
+  requireTwilio();
+  const bundleSid = process.env.TWILIO_BUNDLE_SID;
+  const addressSid = process.env.TWILIO_ADDRESS_SID;
+  if (!bundleSid || !addressSid) {
+    throw new PipelineError("not_configured", "TWILIO_BUNDLE_SID and TWILIO_ADDRESS_SID are needed to buy UK numbers (from your approved regulatory bundle)", false);
+  }
+  const query = new URLSearchParams({ VoiceEnabled: "true", PageSize: "1", ...(areaCode ? { Contains: areaCode } : {}) });
+  const available = await twilioGet<{ available_phone_numbers: { phone_number: string }[] }>(`AvailablePhoneNumbers/GB/Local.json?${query}`);
+  const pick = available.available_phone_numbers[0]?.phone_number;
+  if (!pick) throw new PipelineError("none_available", "No UK local numbers available for that search", true);
+
+  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/IncomingPhoneNumbers.json`, {
+    method: "POST",
+    headers: { authorization: twilioAuth(), "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ PhoneNumber: pick, BundleSid: bundleSid, AddressSid: addressSid }),
+  });
+  const body = (await res.json()) as { sid?: string; phone_number?: string; message?: string };
+  if (!res.ok || !body.sid) throw new PipelineError(`twilio_${res.status}`, `Twilio: ${body.message ?? res.statusText}`, false);
+  await upsertSyncedNumber(body.phone_number!, body.sid, null);
+  return { number: body.phone_number!, sid: body.sid };
+}

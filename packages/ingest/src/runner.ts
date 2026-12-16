@@ -1,0 +1,264 @@
+// Pipeline runner. Each run is a list of steps; each step records status, attempts, error and output
+// so the admin UI can show progress live and retry what failed.
+//
+//   crawl / refresh:  discover → (fetch → extract → map) per page
+//                     fetch saves the page as a draft knowledge document; extract runs the LLM to pull
+//                     profile facts and vertical datasets (listings) into the review queue; map tags the
+//                     page with the checklist item it covers. Listing pages are dropped from the
+//                     knowledge base because listings live in their own table.
+//   embed:            embed per approved document              [chunk + embed into pgvector]
+//
+// Runs execute in-process in the background. On Cloud Run that needs CPU always allocated
+// (set in infra/terraform). At larger scale, move step execution to Cloud Tasks; the data model stays.
+import {
+  addStep, createDocument, createRun, deleteDocument, failedSteps, finaliseRun, finishStep, getBusiness, getDocument,
+  getDocumentBySourceUrl, getRun, getStep, lastCrawlUrl, setRunStatus, startStep, stepsForTarget, updateDocument,
+  upsertExtracted,
+} from "@cas/db";
+import { classifyError, PipelineError } from "./errors";
+import { extractFromPage, profileHasData } from "./extract";
+import { extractionNotConfiguredReason } from "./llm";
+import { checklistFor, type PipelineRun, type PipelineStep } from "@cas/shared";
+import { mapToChecklist } from "./mapper";
+import { approveDocument } from "./pipeline";
+import { discoverUrls, fetchPage } from "./web";
+
+type Logger = { error: (obj: unknown, msg?: string) => void };
+let log: Logger = console;
+export function setPipelineLogger(l: Logger) {
+  log = l;
+}
+
+const MIN_TEXT = 150;
+
+type StepOutput = Record<string, unknown>;
+export type StepResult = { status?: "succeeded" | "skipped"; output: StepOutput };
+
+/** Run a step body with status bookkeeping. Returns the output, or null if the step failed. */
+export async function runStep(step: PipelineStep, body: () => Promise<StepResult>): Promise<StepOutput | null> {
+  await startStep(step.id);
+  try {
+    const { status = "succeeded", output } = await body();
+    await finishStep(step.id, status, output);
+    return output;
+  } catch (err) {
+    const c = classifyError(err);
+    await finishStep(step.id, "failed", { errorCode: c.code, retryable: c.retryable, ...(c.details ? { errorDetails: c.details } : {}) }, c.message);
+    return null;
+  }
+}
+
+export function runInBackground(runId: string, work: () => Promise<void>) {
+  void (async () => {
+    try {
+      await setRunStatus(runId, "running");
+      await work();
+      await finaliseRun(runId);
+    } catch (err) {
+      log.error({ err, runId }, "pipeline run crashed");
+      await setRunStatus(runId, "failed", (err as Error).message).catch(() => undefined);
+    }
+  })();
+}
+
+// ------------------------------------------------------------------ crawl / refresh
+
+export async function startCrawl(businessId: string, startUrl: string, maxPages = 25, kind: "crawl" | "refresh" = "crawl"): Promise<PipelineRun> {
+  const run = await createRun(businessId, kind, { startUrl, maxPages });
+  runInBackground(run.id, async () => {
+    const discover = await addStep(run.id, businessId, "discover", startUrl);
+    const found = await runStep(discover, async (): Promise<StepResult> => {
+      const result = await discoverUrls(startUrl, maxPages);
+      return { output: { pages: result.urls.length, fromSitemap: result.fromSitemap, blockedByRobots: result.blocked, urls: result.urls } };
+    });
+    if (!found) return;
+    for (const url of found.urls as string[]) {
+      await fetchAndMap(run.id, businessId, url, kind === "refresh");
+      await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+    }
+  });
+  return run;
+}
+
+/** Re-crawl the most recent start URL. Existing pages are updated in place, not duplicated. */
+export async function startRefresh(businessId: string): Promise<PipelineRun> {
+  const business = await getBusiness(businessId);
+  const url = (await lastCrawlUrl(businessId)) ?? business?.website;
+  if (!url) throw new Error("No website or previous crawl to refresh. Start a crawl first.");
+  return startCrawl(businessId, url, 25, "refresh");
+}
+
+async function fetchAndMap(runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep) {
+  const fetchStep = existingFetch ?? (await addStep(runId, businessId, "fetch", url));
+  const fetched = await runStep(fetchStep, async (): Promise<StepResult> => {
+    const page = await fetchPage(url);
+    if (!page.ok) throw new PipelineError(page.code, page.error, page.retryable);
+    if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length } };
+
+    const existing = await getDocumentBySourceUrl(businessId, url);
+    if (existing) {
+      if (existing.content === page.text) return { output: { documentId: existing.id, action: "unchanged", title: existing.title } };
+      const updated = await updateDocument(existing.id, { content: page.text, title: page.title });
+      return {
+        output: {
+          documentId: existing.id,
+          action: existing.status === "approved" ? "changed: back to draft for review" : "updated draft",
+          title: updated?.title ?? page.title,
+        },
+      };
+    }
+    const doc = await createDocument({ businessId, title: page.title, content: page.text, source: "crawl", sourceUrl: url, status: "draft" });
+    return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length } };
+  });
+  if (!fetched?.documentId) return;
+  const documentId = String(fetched.documentId);
+  const extracted = await extractDocument(runId, businessId, url, documentId, fetched.action === "unchanged");
+  if (extracted?.droppedFromKnowledgeBase) return;
+  await mapDocument(runId, businessId, url, documentId);
+}
+
+const LISTING_PAGES = new Set(["listing_detail", "listing_index"]);
+
+async function extractDocument(
+  runId: string,
+  businessId: string,
+  url: string,
+  documentId: string,
+  unchanged: boolean,
+  existingStep?: PipelineStep,
+): Promise<Record<string, unknown> | null> {
+  const step = existingStep ?? (await addStep(runId, businessId, "extract", url));
+  return runStep(step, async (): Promise<StepResult> => {
+    if (unchanged && !existingStep) return { status: "skipped" as const, output: { reason: "Page unchanged since the last crawl" } };
+    const [doc, business] = await Promise.all([getDocument(documentId), getBusiness(businessId)]);
+    if (!doc || !business) throw new Error("Document or business no longer exists");
+
+    const result = await extractFromPage({
+      vertical: business.vertical, businessName: business.name, url, title: doc.title, text: doc.content,
+      customItems: business.custom_items,
+    });
+    if (!result) return { status: "skipped" as const, output: { reason: await extractionNotConfiguredReason() } };
+
+    const counts: Record<string, number> = {};
+    if (profileHasData(result.profile)) {
+      await upsertExtracted({ businessId, runId, stepId: step.id, dataset: "profile", sourceUrl: url, data: result.profile });
+      counts.profile = 1;
+    }
+    for (const [dataset, rows] of Object.entries(result.datasets)) {
+      for (const row of rows ?? []) {
+        await upsertExtracted({ businessId, runId, stepId: step.id, dataset, sourceUrl: url, data: row });
+        counts[dataset] = (counts[dataset] ?? 0) + 1;
+      }
+    }
+
+    // Listing pages feed the listings table, not the knowledge base.
+    let droppedFromKnowledgeBase = false;
+    if (LISTING_PAGES.has(result.pageType) && doc.status === "draft" && doc.source === "crawl") {
+      await deleteDocument(doc.id);
+      droppedFromKnowledgeBase = true;
+    }
+    return {
+      output: {
+        pageType: result.pageType, extracted: counts, model: result.model,
+        tokens: { input: result.inputTokens ?? null, output: result.outputTokens ?? null },
+        droppedFromKnowledgeBase,
+        ...(droppedFromKnowledgeBase ? { note: "Listing page: data goes to the review queue, not the knowledge base" } : {}),
+      },
+    };
+  });
+}
+
+async function mapDocument(runId: string, businessId: string, url: string, documentId: string, existingMap?: PipelineStep) {
+  const step = existingMap ?? (await addStep(runId, businessId, "map", url));
+  await runStep(step, async (): Promise<StepResult> => {
+    const [doc, business] = await Promise.all([getDocument(documentId), getBusiness(businessId)]);
+    if (!doc || !business) throw new Error("Document or business no longer exists");
+    if (doc.topic) return { status: "skipped" as const, output: { documentId, topic: doc.topic, reason: "Topic already set; kept as is" } };
+    const result = mapToChecklist(doc.title, doc.content, checklistFor(business.vertical, business.custom_items));
+    if (result.topic) await updateDocument(doc.id, { topic: result.topic });
+    return {
+      output: result.topic
+        ? { documentId, topic: result.topic, label: result.label, score: result.score }
+        : { documentId, topic: null, note: "No confident match: choose a topic when reviewing", score: result.score },
+    };
+  });
+}
+
+// ------------------------------------------------------------------ embed
+
+/** Chunk and embed the given documents, one step each. */
+export async function startEmbed(businessId: string, documentIds: string[]): Promise<PipelineRun> {
+  const run = await createRun(businessId, "embed", { documents: documentIds.length });
+  runInBackground(run.id, async () => {
+    for (const id of documentIds) await embedDocument(run.id, businessId, id);
+  });
+  return run;
+}
+
+async function embedDocument(runId: string, businessId: string, documentId: string, existing?: PipelineStep) {
+  const step = existing ?? (await addStep(runId, businessId, "embed", documentId));
+  await runStep(step, async (): Promise<StepResult> => {
+    const doc = await getDocument(documentId);
+    if (!doc) throw new Error("Document no longer exists");
+    const { chunks, model } = await approveDocument(documentId);
+    return { output: { documentId, title: doc.title, chunks, model } };
+  });
+}
+
+// ------------------------------------------------------------------ retries
+
+async function retryOne(run: PipelineRun, step: PipelineStep): Promise<void> {
+  const businessId = run.business_id;
+  if (!businessId) throw new Error("This run isn't linked to a business");
+  switch (step.stage) {
+    case "discover": {
+      // Re-running discovery restarts the whole crawl as a new run.
+      const url = String(run.params.startUrl ?? step.target);
+      await startCrawl(businessId, url, Number(run.params.maxPages ?? 25), run.kind === "refresh" ? "refresh" : "crawl");
+      return;
+    }
+    case "fetch": {
+      // Re-fetch, then (re-)map: reuse this URL's existing map step if there is one.
+      await fetchAndMap(run.id, businessId, step.target, run.kind === "refresh", step);
+      return;
+    }
+    case "extract": {
+      const fetchStep = (await stepsForTarget(run.id, step.target)).find((s) => s.stage === "fetch");
+      const docId = fetchStep?.output.documentId;
+      if (!docId) throw new Error("No document from the fetch step to extract from. Retry the fetch instead.");
+      await extractDocument(run.id, businessId, step.target, String(docId), false, step);
+      return;
+    }
+    case "map": {
+      const fetchStep = (await stepsForTarget(run.id, step.target)).find((s) => s.stage === "fetch");
+      const docId = fetchStep?.output.documentId;
+      if (!docId) throw new Error("No document from the fetch step to map. Retry the fetch instead.");
+      await mapDocument(run.id, businessId, step.target, String(docId), step);
+      return;
+    }
+    case "embed":
+      await embedDocument(run.id, businessId, step.target, step);
+      return;
+    default:
+      throw new Error(`Retry not supported for stage ${step.stage}`);
+  }
+}
+
+export async function retryStep(stepId: string): Promise<PipelineRun> {
+  const step = await getStep(stepId);
+  if (!step) throw new Error("Step not found");
+  const run = await getRun(step.run_id);
+  if (!run) throw new Error("Run not found");
+  runInBackground(run.id, () => retryOne(run, step));
+  return run;
+}
+
+export async function retryFailed(runId: string): Promise<PipelineRun> {
+  const run = await getRun(runId);
+  if (!run) throw new Error("Run not found");
+  const steps = await failedSteps(runId);
+  runInBackground(run.id, async () => {
+    for (const s of steps) await retryOne(run, s);
+  });
+  return run;
+}

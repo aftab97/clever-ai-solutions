@@ -1,0 +1,26 @@
+{
+  "name": "clever-ai-solutions",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "dev:api": "pnpm --filter @cas/api dev",
+    "dev:admin": "pnpm --filter @cas/admin dev",
+    "db:migrate": "pnpm --filter @cas/db migrate",
+    "db:seed": "pnpm --filter @cas/db seed",
+    "ingest:seed": "pnpm --filter @cas/ingest seed",
+    "setup:local": "pnpm db:migrate && pnpm db:seed && pnpm ingest:seed",
+    "test": "pnpm --filter @cas/ingest test",
+    "start": "pnpm --filter @cas/api start"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,139 @@
+// Vapi server URL: assistant-request (pick the business by the number called), tool-calls, end-of-call-report.
+import { getBusiness, recordNumberCall, resolveBusinessForCall, upsertCall } from "@cas/db";
+import type { Business, ToolName } from "@cas/shared";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { config } from "../config";
+import { VERTICAL_MODULES } from "../verticals";
+import { buildAssistant } from "./assistant";
+
+type VapiMessage = {
+  type: string;
+  call?: { id?: string; phoneNumberId?: string; phoneNumber?: { number?: string }; customer?: { number?: string } };
+  phoneNumber?: { id?: string; number?: string };
+  customer?: { number?: string };
+  assistant?: { metadata?: { businessId?: string } };
+  toolCallList?: { id: string; type?: string; function: { name: string; arguments: unknown } }[];
+  artifact?: { transcript?: string; recordingUrl?: string };
+  analysis?: { summary?: string };
+  endedReason?: string;
+  startedAt?: string;
+  endedAt?: string;
+  cost?: number;
+};
+
+// callId → businessId, so tool calls don't have to re-resolve the number. Falls back to lookup.
+const callBusiness = new Map<string, { businessId: string; at: number }>();
+const CACHE_MS = 2 * 3600_000;
+
+function remember(callId: string | undefined, businessId: string) {
+  if (!callId) return;
+  callBusiness.set(callId, { businessId, at: Date.now() });
+  if (callBusiness.size > 5000) {
+    for (const [k, v] of callBusiness) if (Date.now() - v.at > CACHE_MS) callBusiness.delete(k);
+  }
+}
+
+const calledNumber = (m: VapiMessage) => m.phoneNumber?.number ?? m.call?.phoneNumber?.number ?? null;
+const phoneNumberId = (m: VapiMessage) => m.call?.phoneNumberId ?? m.phoneNumber?.id ?? null;
+const customerNumber = (m: VapiMessage) => m.customer?.number ?? m.call?.customer?.number ?? null;
+
+async function businessFor(m: VapiMessage): Promise<Business | null> {
+  const cached = m.call?.id ? callBusiness.get(m.call.id) : undefined;
+  const fromMetadata = m.assistant?.metadata?.businessId;
+  const id = cached?.businessId ?? fromMetadata;
+  if (id) return getBusiness(id);
+  return resolveBusinessForCall(calledNumber(m), phoneNumberId(m), config.publicDemoSlug);
+}
+
+function authorised(req: FastifyRequest): boolean {
+  if (!config.vapiWebhookToken) return !config.isProduction;
+  const auth = req.headers.authorization;
+  const secret = req.headers["x-vapi-secret"];
+  return auth === `Bearer ${config.vapiWebhookToken}` || secret === config.vapiWebhookToken;
+}
+
+export function baseUrl(req: FastifyRequest): string {
+  if (config.publicBaseUrl) return config.publicBaseUrl;
+  const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol;
+  const host = (req.headers["x-forwarded-host"] as string | undefined) ?? req.headers.host;
+  return `${proto}://${host}`;
+}
+
+/** Run one tool call; always returns a string for the model, never throws. */
+export async function runTool(business: Business, name: string, rawArgs: unknown, callId: string | null, customer: string | null, log: FastifyInstance["log"]): Promise<string> {
+  const handler = VERTICAL_MODULES[business.vertical].handlers[name as ToolName];
+  if (!handler) return `Tool ${name} isn't available. Take a message instead.`;
+  let args: Record<string, unknown> = {};
+  try {
+    args = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : ((rawArgs ?? {}) as Record<string, unknown>);
+  } catch {
+    return "The tool arguments weren't valid. Try again.";
+  }
+  try {
+    const result = await handler({ business, callId, customerNumber: customer }, args);
+    return typeof result === "string" ? result : JSON.stringify(result);
+  } catch (err) {
+    log.error({ err, tool: name, businessId: business.id }, "tool failed");
+    return "Something went wrong on our side. Apologise and take a message so the team can call back.";
+  }
+}
+
+export async function vapiRoutes(app: FastifyInstance) {
+  app.post("/vapi/webhook", async (req, reply) => {
+    if (!authorised(req)) return reply.code(401).send({ error: "unauthorised" });
+    const message = (req.body as { message?: VapiMessage })?.message;
+    if (!message?.type) return reply.code(400).send({ error: "missing message" });
+
+    switch (message.type) {
+      case "assistant-request": {
+        const business = await resolveBusinessForCall(calledNumber(message), phoneNumberId(message), config.publicDemoSlug);
+        if (!business) return { error: "This number isn't set up yet. Please try again later." };
+        remember(message.call?.id, business.id);
+        recordNumberCall(calledNumber(message), phoneNumberId(message)).catch((err) => req.log.warn({ err }, "couldn't record call on number"));
+        return { assistant: await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`) };
+      }
+
+      case "tool-calls": {
+        const business = await businessFor(message);
+        const calls = message.toolCallList ?? [];
+        if (!business) {
+          return { results: calls.map((c) => ({ name: c.function.name, toolCallId: c.id, result: "Sorry, I can't access the agency's systems right now. Take a message." })) };
+        }
+        remember(message.call?.id, business.id);
+        const results = [];
+        for (const c of calls) {
+          const result = await runTool(business, c.function.name, c.function.arguments, message.call?.id ?? null, customerNumber(message), req.log);
+          results.push({ name: c.function.name, toolCallId: c.id, result });
+        }
+        return { results };
+      }
+
+      case "end-of-call-report": {
+        const business = await businessFor(message);
+        const started = message.startedAt ? new Date(message.startedAt) : null;
+        const ended = message.endedAt ? new Date(message.endedAt) : null;
+        if (message.call?.id) {
+          await upsertCall({
+            id: message.call.id,
+            business_id: business?.id ?? null,
+            called_number: calledNumber(message),
+            customer_number: customerNumber(message),
+            started_at: started?.toISOString() ?? null,
+            ended_at: ended?.toISOString() ?? null,
+            duration_seconds: started && ended ? Math.round((ended.getTime() - started.getTime()) / 1000) : null,
+            ended_reason: message.endedReason ?? null,
+            summary: message.analysis?.summary ?? null,
+            transcript: message.artifact?.transcript ?? null,
+            recording_url: message.artifact?.recordingUrl ?? null,
+            cost_usd: message.cost != null ? String(message.cost) : null,
+          });
+          callBusiness.delete(message.call.id);
+        }
+        return { ok: true };
+      }
+
+      default:
+        return { ok: true };
+    }
+  });
+}

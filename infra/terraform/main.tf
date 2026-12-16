@@ -1,0 +1,174 @@
+# Clever AI Solutions on GCP: one Cloud Run service (API + admin console), its image registry,
+# a runtime service account and Secret Manager secrets. Postgres + pgvector is Supabase (London region).
+
+locals {
+  services = ["run.googleapis.com", "artifactregistry.googleapis.com", "secretmanager.googleapis.com", "iam.googleapis.com", "cloudbuild.googleapis.com"]
+
+  # Secret values are added by you, never through Terraform state:
+  #   printf '%s' 'VALUE' | gcloud secrets versions add NAME --data-file=-
+  secrets = [
+    "DATABASE_URL",
+    "ADMIN_TOKEN",
+    "VAPI_WEBHOOK_TOKEN",
+    "VAPI_API_KEY",
+    "OPENAI_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "TWILIO_ACCOUNT_SID",
+    "TWILIO_AUTH_TOKEN",
+    "TWILIO_FROM_NUMBER",
+    "TWILIO_BUNDLE_SID",
+    "TWILIO_ADDRESS_SID",
+  ]
+  # Mounted into the service: the required three plus whichever optional ones you've given a value
+  # (Cloud Run refuses to start if a mounted secret has no version).
+  mounted_secrets = distinct(concat(["DATABASE_URL", "ADMIN_TOKEN", "VAPI_WEBHOOK_TOKEN"], var.optional_secrets))
+}
+
+resource "google_project_service" "apis" {
+  for_each           = toset(local.services)
+  service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_artifact_registry_repository" "cas" {
+  location      = var.region
+  repository_id = "cas"
+  format        = "DOCKER"
+  depends_on    = [google_project_service.apis]
+}
+
+resource "google_service_account" "api" {
+  account_id   = "cas-api"
+  display_name = "Clever AI Solutions API"
+}
+
+resource "google_secret_manager_secret" "secret" {
+  for_each  = toset(local.secrets)
+  secret_id = each.value
+  replication {
+    user_managed {
+      replicas {
+        location = var.region
+      }
+    }
+  }
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_secret_manager_secret_iam_member" "api_access" {
+  for_each  = google_secret_manager_secret.secret
+  secret_id = each.value.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.api.email}"
+}
+
+resource "google_cloud_run_v2_service" "api" {
+  count    = var.image == "" ? 0 : 1
+  name     = "cas-api"
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_ALL"
+
+  template {
+    service_account = google_service_account.api.email
+    timeout         = "300s"
+
+    scaling {
+      min_instance_count = var.min_instances
+      max_instance_count = var.max_instances
+    }
+
+    containers {
+      image = var.image
+
+      resources {
+        limits = { cpu = "1", memory = "512Mi" }
+        # CPU stays allocated between requests so background pipeline runs aren't throttled.
+        cpu_idle          = false
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "NODE_ENV"
+        value = "production"
+      }
+      env {
+        name  = "PUBLIC_BASE_URL"
+        value = var.public_base_url
+      }
+      env {
+        name  = "PUBLIC_DEMO_TENANT_SLUG"
+        value = "hartwell-demo"
+      }
+      env {
+        name  = "LLM_PROVIDER"
+        value = var.agent.llm_provider
+      }
+      env {
+        name  = "LLM_MODEL"
+        value = var.agent.llm_model
+      }
+      env {
+        name  = "VOICE_PROVIDER"
+        value = var.agent.voice_provider
+      }
+      env {
+        name  = "VOICE_ID"
+        value = var.agent.voice_id
+      }
+      env {
+        name  = "TRANSCRIBER_PROVIDER"
+        value = var.agent.transcriber_provider
+      }
+      env {
+        name  = "TRANSCRIBER_MODEL"
+        value = var.agent.transcriber_model
+      }
+      env {
+        name  = "TRANSCRIBER_LANGUAGE"
+        value = "en-GB"
+      }
+      env {
+        name  = "EMBEDDINGS_PROVIDER"
+        value = "openai"
+      }
+      env {
+        name  = "NOTIFIER"
+        value = "twilio"
+      }
+
+      dynamic "env" {
+        for_each = toset(local.mounted_secrets)
+        content {
+          name = env.value
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.secret[env.value].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      startup_probe {
+        http_get {
+          path = "/api/health"
+        }
+        initial_delay_seconds = 2
+        period_seconds        = 5
+        failure_threshold     = 10
+      }
+    }
+  }
+
+  depends_on = [google_secret_manager_secret_iam_member.api_access]
+}
+
+# Vapi webhooks and the admin console are reached over the internet; both check their own tokens.
+resource "google_cloud_run_v2_service_iam_member" "public" {
+  count    = var.image == "" ? 0 : 1
+  name     = google_cloud_run_v2_service.api[0].name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}

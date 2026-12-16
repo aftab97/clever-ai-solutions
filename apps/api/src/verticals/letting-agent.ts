@@ -1,0 +1,242 @@
+// Letting agent vertical: prompt and tool handlers.
+import { insertLead, lettings } from "@cas/db";
+import {
+  addDays, londonHour, londonToUtc, londonToday, spokenLondon, weekdayOf,
+  type Business, type LettingSettings, type Property,
+} from "@cas/shared";
+import { notifier } from "../notifier";
+import { describeHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
+import { bool, num, str, type ToolHandler, type VerticalModule } from "./types";
+
+const settingsOf = (b: Business) => b.settings as LettingSettings;
+
+function propertySummary(p: Property) {
+  const weekly = Math.round((p.rent_pcm * 12) / 52);
+  return {
+    ref: p.ref,
+    address: p.address,
+    area: p.area,
+    bedrooms: p.bedrooms === 0 ? "studio" : p.bedrooms,
+    rent_pcm_gbp: p.rent_pcm,
+    furnished: p.furnished ?? "not stated",
+    available_from: p.status !== "available" ? null : p.available_from ?? "now",
+    status: p.status,
+    pets: p.pets_policy ?? "not stated",
+    council_tax_band: p.council_tax_band,
+    epc: p.epc,
+    features: p.features,
+    // Precomputed so the model never does arithmetic out loud.
+    holding_deposit_gbp: weekly,
+    security_deposit_gbp: weekly * 5,
+  };
+}
+
+const searchProperties: ToolHandler = async ({ business }, a) => {
+  const results = await lettings.searchProperties(business.id, {
+    area: str(a.area),
+    maxRent: num(a.max_rent_pcm),
+    minBedrooms: num(a.min_bedrooms),
+    moveInBy: str(a.move_in_by),
+    pets: bool(a.pets),
+    furnished: a.furnished as "furnished" | "unfurnished" | "either" | undefined,
+  });
+  if (!results.length) {
+    return "No available properties match. Ask if they'd widen the area or budget, or offer to register them as an applicant with take_message for 'lettings'.";
+  }
+  return { properties: results.map(propertySummary), note: "Offer at most two or three, briefly." };
+};
+
+const getPropertyDetails: ToolHandler = async ({ business }, a) => {
+  const p = await lettings.findProperty(business.id, str(a.property_ref), str(a.address_hint));
+  if (!p) return "That property isn't on our books, so it may be listed with another agent. Offer similar properties we have instead.";
+  if (p.status !== "available") return { ...propertySummary(p), note: "This property is no longer available. Say so and offer similar ones." };
+  return propertySummary(p);
+};
+
+async function openSlots(business: Business, property: Property, fromDate: string, days = 10) {
+  const s = settingsOf(business);
+  const schedule = s.viewing_schedule ?? {};
+  const capacity = s.viewing_capacity ?? 2;
+  const now = new Date();
+  const start = londonToUtc(fromDate, "00:00");
+  const counts = await lettings.viewingCounts(property.id, start, londonToUtc(addDays(fromDate, days), "00:00"));
+  const slots: { slot_start: string; spoken: string; hour: number }[] = [];
+  for (let i = 0; i < days; i++) {
+    const date = addDays(fromDate, i);
+    if (property.available_from && date > addDays(property.available_from, 30)) break;
+    for (const time of schedule[weekdayOf(date)] ?? []) {
+      const at = londonToUtc(date, time);
+      if (at.getTime() < now.getTime() + 2 * 3600_000) continue; // need 2h notice
+      if ((counts.get(at.toISOString()) ?? 0) >= capacity) continue;
+      slots.push({ slot_start: at.toISOString(), spoken: spokenLondon(at), hour: londonHour(at) });
+    }
+  }
+  return slots;
+}
+
+const checkViewingAvailability: ToolHandler = async ({ business }, a) => {
+  const property = await lettings.findProperty(business.id, str(a.property_ref));
+  if (!property) return "Property not found. Confirm which property they mean.";
+  if (property.status !== "available") return "That property is no longer available.";
+  const today = londonToday();
+  const preferred = str(a.preferred_date);
+  const from = preferred && preferred >= today ? preferred : today;
+  const tod = str(a.time_of_day) ?? "any";
+  const all = await openSlots(business, property, from);
+  const filtered = all.filter((s) => tod === "any" || (tod === "morning" ? s.hour < 12 : tod === "afternoon" ? s.hour >= 12 && s.hour < 17 : s.hour >= 17));
+  const picks = (filtered.length ? filtered : all).slice(0, 4).map(({ slot_start, spoken }) => ({ slot_start, spoken }));
+  if (!picks.length) return "No viewing slots in the next ten days. Offer to take a message for the lettings team.";
+  return { slots: picks, note: "Offer two of these using the spoken text. Pass slot_start exactly when booking." };
+};
+
+const bookViewing: ToolHandler = async ({ business, callId }, a) => {
+  const property = await lettings.findProperty(business.id, str(a.property_ref));
+  const slotStart = str(a.slot_start);
+  const fullName = str(a.full_name);
+  const mobile = str(a.mobile);
+  if (!property || !slotStart || !fullName || !mobile) return "Missing property, slot, name or mobile. Ask for what's missing.";
+  const at = new Date(slotStart);
+  if (Number.isNaN(at.getTime())) return "That slot time isn't valid. Check availability again.";
+
+  const slots = await openSlots(business, property, londonToday(at));
+  if (!slots.some((s) => s.slot_start === at.toISOString())) return "That slot has just gone. Check availability again and offer another.";
+
+  await lettings.insertViewing({
+    business_id: business.id, property_id: property.id, call_id: callId, slot_start: at.toISOString(),
+    full_name: fullName, mobile, email: str(a.email) ?? null, notes: str(a.notes) ?? null,
+  });
+  const when = spokenLondon(at);
+  await notifier.sms(business.id, mobile,
+    `${business.name}: your viewing of ${property.address} is booked for ${when}. Reply or call us if you need to change it.`);
+  await notifier.sms(business.id, business.alert_mobile, `New viewing: ${fullName} (${mobile}) for ${property.ref} ${property.address}, ${when}.`);
+  return { status: "booked", say: `Booked for ${when} at ${property.address}. A text confirmation is on its way.` };
+};
+
+const logMaintenanceRequest: ToolHandler = async ({ business, callId }, a) => {
+  const urgency = (["emergency", "urgent", "routine"] as const).find((u) => u === a.urgency) ?? "urgent";
+  const tenantName = str(a.tenant_name);
+  const mobile = str(a.mobile);
+  const address = str(a.property_address);
+  const description = str(a.description);
+  if (!tenantName || !mobile || !address || !description) return "Missing name, mobile, address or description of the fault. Ask for it.";
+  const ref = `MR-${Math.floor(10000 + Math.random() * 90000)}`;
+  const ticket = await lettings.insertTicket({
+    business_id: business.id, ref, call_id: callId, tenant_name: tenantName, mobile, property_address: address,
+    category: str(a.category) ?? "other", description, urgency, vulnerable_occupants: bool(a.vulnerable_occupants) ?? false,
+    access_notes: str(a.access_notes) ?? null,
+  });
+
+  if (urgency === "emergency") {
+    // Escalated in code, not left to the model.
+    const summary = `EMERGENCY ${ref}: ${description} at ${address}. Tenant ${tenantName}, ${mobile}.`;
+    const smsOk = await notifier.sms(business.id, business.on_call_mobile, summary);
+    await notifier.call(business.id, business.on_call_mobile,
+      `Emergency repair reported to ${business.name}. ${description} at ${address}. Please call the tenant, ${tenantName}, on ${mobile.split("").join(" ")}. Details have been sent by text.`);
+    if (smsOk) await lettings.markTicketEscalated(ticket.id);
+    return { ref, status: "escalated", say: `I've logged this as an emergency, reference ${ref}, and alerted the on-call property manager. They'll call you back on this number.` };
+  }
+  await notifier.sms(business.id, business.alert_mobile, `Repair ${ref} (${urgency}): ${description} at ${address}. ${tenantName} ${mobile}.`);
+  return {
+    ref, status: "logged",
+    say: urgency === "urgent"
+      ? `Logged as urgent, reference ${ref}. The property manager will be in touch next working day.`
+      : `Logged, reference ${ref}. The property manager will contact you to arrange access.`,
+  };
+};
+
+const captureLandlordLead: ToolHandler = async ({ business, callId }, a) => {
+  const fullName = str(a.full_name);
+  const mobile = str(a.mobile);
+  const address = str(a.property_address);
+  if (!fullName || !mobile || !address) return "Missing name, mobile or property address. Ask for it.";
+  const details = {
+    property_address: address, bedrooms: num(a.bedrooms) ?? null, available_from: str(a.available_from) ?? null,
+    service_interest: str(a.service_interest) ?? "unsure", notes: str(a.notes) ?? null,
+  };
+  await insertLead({
+    business_id: business.id, call_id: callId, kind: "landlord", full_name: fullName, mobile, email: str(a.email) ?? null,
+    summary: `Landlord enquiry: ${address}${details.bedrooms != null ? `, ${details.bedrooms} bed` : ""} (${details.service_interest})`,
+    details,
+  });
+  await notifier.sms(business.id, business.alert_mobile, `New landlord lead: ${fullName} (${mobile}), ${address}. Wants ${details.service_interest}.`);
+  return { status: "captured", say: "Thanks. A lettings manager will call you back within one working day." };
+};
+
+function buildPrompt(b: Business, now: Date): string {
+  const open = isOpen(b, now);
+  return `## Who you are
+You are Ava, the AI receptionist for ${b.name}${b.branch_name ? ` (${b.branch_name} branch)` : ""}, a letting and property management agency${b.address ? ` at ${b.address}` : ""}.
+${b.description ? `About the agency: ${b.description}\n` : ""}You answer the phone when the team is busy or the office is closed.
+Current date and time: ${londonNowText(now)} (UK). The office is currently ${open ? "OPEN" : "CLOSED"}.
+Office hours: ${describeHours(b.office_hours)}.
+${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
+
+## How you speak
+- British English. Warm, calm, efficient, like an experienced lettings receptionist.
+- This is a phone call: one or two short sentences per reply, one question at a time.
+- Never read out long lists; offer at most two or three options.
+- Say prices naturally ("one thousand nine hundred and fifty pounds a month").
+- Read phone numbers back in groups to confirm them; spell back email addresses.
+- If you didn't catch something, ask again. Never guess names, numbers or addresses.
+
+## Who is calling
+Work out whether the caller is an applicant (wants to rent), a tenant (lives in one of our properties), a landlord, or someone else.
+
+## Applicants
+- Use search_properties to find matches; use get_property_details for specifics. Only state facts the tools return.
+- If a property isn't on our books: say "That one isn't on our books, so it may be listed with another agent", never comment on other agents' listings, and offer similar properties we have. If nothing fits, register them with take_message for "lettings".
+- If a property is let agreed or unavailable, say so and offer up to two similar ones.
+- Viewings: check_viewing_availability, offer two slots, collect full name, mobile and email, then book_viewing. Confirm date, time and address back.
+- Rules (Renters' Rights Act 2025, Tenant Fees Act 2019):
+  - Never invite, suggest or accept an offer above the advertised rent. The advertised rent is the rent.
+  - We can't ask for more than one month's rent in advance.
+  - Families with children and people who receive benefits are welcome to apply. Never discourage them.
+  - Pet requests are decided by the landlord case by case: don't promise yes or no.
+  - New tenancies are rolling (periodic). For detailed legal questions, say the team will go through it; no legal advice.
+
+## Tenants: repairs
+Collect name, property address, mobile, what's wrong, when it started, whether anyone vulnerable lives there, and access details. Decide urgency, then call log_maintenance_request. Emergencies are escalated automatically when logged.
+Safety first, said before anything else when it applies:
+- Smell of gas: "Please don't use any switches or flames, open the windows, leave the property and call the National Gas Emergency Service on 0800 111 999 now."
+- Fire, someone hurt, immediate danger: "Please hang up and call 999 now."
+- Carbon monoxide alarm: leave the property, get fresh air, call 0800 111 999.
+Emergency: heavy leak or water through a ceiling or electrics; no heating or hot water in cold weather, especially with vulnerable occupants; total loss of power; exposed or sparking wiring; property can't be secured; sewage backing up; only toilet not working. For leaks, ask if they can safely turn off the stopcock (usually under the kitchen sink).
+Urgent: boiler partly working; second toilet; broken fridge or oven; contained leak; damp or mould affecting health.
+Routine: dripping taps, minor faults, sticking doors or windows, cosmetic damage.
+If unsure, choose the higher level. Never promise a contractor time.
+For rent, deposit, notice or complaints, use search_knowledge_base for general answers. Anything about their own account goes to take_message for "property management". Never confirm account details.
+
+## Landlords
+Valuation or "can you let my property": collect name, mobile, email, address, bedrooms, availability and service wanted, then capture_landlord_lead. Existing landlords: take_message for their property manager. Never share tenant information.
+
+## General questions
+Use search_knowledge_base for fees, processes and policies. Answer only from what it returns.
+
+## Transfers and messages
+${open ? "The office is open: if the caller asks for a person, is upset, or has a complaint, offer to transfer them. If the transfer fails, take a message." : "The office is closed: take a message (take_message) unless it's an emergency."}
+
+## Hard limits
+- Never pretend to be human. If asked, say you're an AI assistant for ${b.name}.
+- Never take card or bank details or payments. No legal, financial or immigration advice.
+- Never make up properties, prices, availability or policies.
+- Never share personal information about tenants, landlords or applicants.
+
+## Ending the call
+Summarise what happens next in one sentence, ask if there's anything else, then say goodbye warmly.`;
+}
+
+export const lettingAgent: VerticalModule = {
+  buildPrompt,
+  firstMessage: (b) =>
+    `Hello, you're through to ${b.name}. I'm Ava, the agency's AI assistant, and this call may be recorded so we can help you properly. Are you calling about renting a property, an existing tenancy, or as a landlord?`,
+  handlers: {
+    search_knowledge_base: searchKnowledgeBase,
+    take_message: takeMessage,
+    search_properties: searchProperties,
+    get_property_details: getPropertyDetails,
+    check_viewing_availability: checkViewingAvailability,
+    book_viewing: bookViewing,
+    log_maintenance_request: logMaintenanceRequest,
+    capture_landlord_lead: captureLandlordLead,
+  },
+};
