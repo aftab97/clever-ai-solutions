@@ -33,3 +33,33 @@ assert.equal(hasPropertySignals("Flat 2, Lower Ormond Street. £1,150 pcm. Bedro
 assert.equal(hasPropertySignals("2 bedroom apartment, £950 pcm"), true);
 assert.equal(hasPropertySignals("Our property management service starts at 10%"), false);
 console.log("✓ property details recognised in either 'Bedrooms: 2' or '2 bedroom' form");
+
+// Leads crawl 17 Dec: blogs with "rental" in the URL ranked as listings; detail pages linked only from indexes were missed.
+import { isListingDetailPath, listingDetailLinks, urlPriority } from "../src/web";
+assert.equal(urlPriority("https://b.co.uk/blog/M9_rental_properties", "https://b.co.uk"), 9, "blog first, even with 'rental' in it");
+assert.equal(isListingDetailPath("/homes/1256"), true);
+assert.equal(isListingDetailPath("/properties/the-residence-st-john-street-m1/"), true);
+assert.equal(isListingDetailPath("/property/school-street-printing-press-house-m4"), true);
+assert.equal(isListingDetailPath("/property-search/?department=residential-lettings"), false, "index, not a detail page");
+assert.equal(isListingDetailPath("/homes-for-rent/?branch=27123"), false);
+assert.equal(isListingDetailPath("/property-management"), false);
+assert.deepEqual(
+  listingDetailLinks([
+    "https://b.co.uk/homes/1256", "https://b.co.uk/homes/1256#photos", "https://b.co.uk/homes", "https://b.co.uk/contactus",
+    "https://other.co.uk/homes/9", "https://b.co.uk/homes/1301",
+  ], "https://b.co.uk"),
+  ["https://b.co.uk/homes/1256", "https://b.co.uk/homes/1301"],
+);
+console.log("✓ property pages linked from a listing index are followed; blogs never count as listings");
+
+import { cleanListings } from "../src/extract";
+const cleaned = cleanListings([
+  { address: "Ivy Street, Moston", rent_pcm: 995 },
+  { address: "", rent_pcm: 995 },
+  { address: "Advent House, Ancoats", rent_pcm: 0 },
+  { address: "Kirkham Avenue", rent_pcm: null },
+  { address: "Millbank Street", rent_pcm: 600000 },
+]);
+assert.deepEqual(cleaned.kept.map((r) => r.address), ["Ivy Street, Moston"]);
+assert.deepEqual(cleaned.dropped.map((d) => d.reason), ["no address", "no rent shown", "no rent shown", "price looks like a sale price, not monthly rent"]);
+console.log("✓ listings without an address or a real monthly rent are left out (no '£0 a month')");

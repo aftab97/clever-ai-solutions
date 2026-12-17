@@ -28,7 +28,7 @@ const listingSchema = z.object({
   area: z.string().describe("Neighbourhood or area name"),
   postcode: z.string().nullable(),
   bedrooms: z.number().int().describe("0 for a studio"),
-  rent_pcm: z.number().int().describe("Monthly rent in GBP; convert weekly rent with × 52 ÷ 12"),
+  rent_pcm: z.number().int().nullable().describe("Monthly rent in GBP; convert weekly rent with × 52 ÷ 12. null if no rent is shown"),
   furnished: z.enum(["furnished", "unfurnished", "part-furnished"]).nullable(),
   available_from: z.string().nullable().describe("YYYY-MM-DD if a date is given"),
   pets_policy: z.string().nullable(),
@@ -37,6 +37,29 @@ const listingSchema = z.object({
   features: z.string().nullable().describe("Key features in one short sentence"),
   status: z.enum(["available", "let_agreed", "withdrawn"]).describe("let_agreed if marked let agreed / under offer / let"),
 });
+
+export type DroppedListing = { address: string; reason: string };
+
+/**
+ * A listing the agent could quote must have an address and a real monthly rent. Without this, pages that
+ * show cards without prices produced "£0 a month" listings, and for-sale prices came through as rent.
+ */
+export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<string, unknown>[]; dropped: DroppedListing[] } {
+  const kept: Record<string, unknown>[] = [];
+  const dropped: DroppedListing[] = [];
+  for (const r of rows) {
+    const address = String(r.address ?? "").trim();
+    const rent = typeof r.rent_pcm === "number" ? r.rent_pcm : null;
+    const reason = !address ? "no address"
+      : rent === null || rent <= 0 ? "no rent shown"
+      : rent > 25000 ? "price looks like a sale price, not monthly rent"
+      : rent < 100 ? "rent too low to be monthly (weekly or per person?)"
+      : null;
+    if (reason) dropped.push({ address: address || "(none)", reason });
+    else kept.push({ ...r, address });
+  }
+  return { kept, dropped };
+}
 
 /** Vertical datasets: what to extract beyond the core profile. */
 const VERTICAL_DATASETS: Record<VerticalId, { key: string; schema: z.ZodTypeAny; instruction: string }[]> = {
@@ -71,6 +94,8 @@ export interface ExtractionOutput {
   pageType: string;
   profile: Record<string, unknown>;
   datasets: Record<string, Record<string, unknown>[]>;
+  /** Listings removed by cleanListings, with the reason, so the run shows what was left out. */
+  dropped?: DroppedListing[];
   model: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -108,10 +133,14 @@ export async function extractFromPage(params: {
   });
 
   const { page_type, profile, ...rest } = object as Record<string, unknown> & { page_type: string; profile: Record<string, unknown> };
+  const datasets = rest as Record<string, Record<string, unknown>[]>;
+  let dropped: DroppedListing[] = [];
+  if (datasets.listings) ({ kept: datasets.listings, dropped } = cleanListings(datasets.listings));
   return {
     pageType: page_type,
     profile,
-    datasets: rest as Record<string, Record<string, unknown>[]>,
+    datasets,
+    dropped,
     model: `${cfg.provider}/${cfg.model}`,
     inputTokens: usage?.inputTokens,
     outputTokens: usage?.outputTokens,

@@ -21,7 +21,7 @@ import { extractionNotConfiguredReason } from "./llm";
 import { checklistFor, type PipelineRun, type PipelineStep } from "@cas/shared";
 import { mapToChecklist } from "./mapper";
 import { approveDocument } from "./pipeline";
-import { type CrawlRenderMode, discoverUrls, fetchPage, fetchPageWithBrowser, hasPropertySignals, looksLikeListingUrl, needsBrowser } from "./web";
+import { type CrawlRenderMode, discoverUrls, fetchPage, fetchPageWithBrowser, hasPropertySignals, listingDetailLinks, looksLikeListingUrl, needsBrowser, urlPriority } from "./web";
 
 /** Per crawl run: once a listings page only shows its listings in the browser, render the site's other listing pages directly. */
 const siteNeedsBrowser = new Map<string, boolean>();
@@ -97,8 +97,24 @@ export async function startCrawl(businessId: string, startUrl: string, maxPages 
     });
     if (!found) return;
     try {
-      for (const url of found.urls as string[]) {
-        await fetchAndMap(run.id, businessId, url, kind === "refresh");
+      // Listing detail pages are often only linked from a listing index, never from the start page or
+      // sitemap. When an index page is fetched, its detail links join the queue (up to EXTRA_DETAIL_PAGES).
+      const queue = [...(found.urls as string[])];
+      const seen = new Set(queue);
+      let extra = 0;
+      while (queue.length) {
+        const url = queue.shift()!;
+        const page = await fetchAndMap(run.id, businessId, url, kind === "refresh");
+        if (page?.links && (page.pageType === "listing_index" || page.pageType === "listing_detail" || looksLikeListingUrl(url))) {
+          for (const link of listingDetailLinks(page.links, startUrl)) {
+            if (extra >= EXTRA_DETAIL_PAGES || seen.has(link)) continue;
+            seen.add(link);
+            // Detail pages go ahead of the remaining info pages.
+            const firstInfo = queue.findIndex((u) => urlPriority(u, startUrl) > 2);
+            queue.splice(firstInfo === -1 ? queue.length : firstInfo, 0, link);
+            extra++;
+          }
+        }
         await new Promise((r) => setTimeout(r, 400)); // be polite to the site
       }
     } finally {
@@ -116,8 +132,13 @@ export async function startRefresh(businessId: string): Promise<PipelineRun> {
   return startCrawl(businessId, url, 25, "refresh");
 }
 
-async function fetchAndMap(runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep) {
+const EXTRA_DETAIL_PAGES = 20;
+
+async function fetchAndMap(
+  runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep,
+): Promise<{ links: string[]; pageType?: string } | undefined> {
   const fetchStep = existingFetch ?? (await addStep(runId, businessId, "fetch", url));
+  let links: string[] = [];
   const fetched = await runStep(fetchStep, async (): Promise<StepResult> => {
     const mode = await renderModeFor(businessId);
     const known = siteNeedsBrowser.get(runId) ?? false;
@@ -140,6 +161,7 @@ async function fetchAndMap(runId: string, businessId: string, url: string, isRef
     }
     if (!page) throw new Error("Nothing fetched");
     if (!page.ok) throw new PipelineError(page.code, page.error, page.retryable);
+    links = page.links;
     const how = {
       fetchedWith: page.via,
       ...(reason ? { browserReason: reason } : {}),
@@ -166,11 +188,13 @@ async function fetchAndMap(runId: string, businessId: string, url: string, isRef
     const doc = await createDocument({ businessId, title: page.title, content: page.text, source: "crawl", sourceUrl: url, status: "draft" });
     return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length, ...how } };
   });
-  if (!fetched?.documentId) return;
+  if (!fetched?.documentId) return { links };
   const documentId = String(fetched.documentId);
   const extracted = await extractDocument(runId, businessId, url, documentId, fetched.action === "unchanged");
-  if (extracted?.droppedFromKnowledgeBase) return;
+  const pageType = typeof extracted?.pageType === "string" ? extracted.pageType : undefined;
+  if (extracted?.droppedFromKnowledgeBase) return { links, pageType };
   await mapDocument(runId, businessId, url, documentId);
+  return { links, pageType };
 }
 
 const LISTING_PAGES = new Set(["listing_detail", "listing_index"]);
@@ -216,6 +240,7 @@ async function extractDocument(
     return {
       output: {
         pageType: result.pageType, extracted: counts, model: result.model,
+        ...(result.dropped?.length ? { droppedListings: result.dropped } : {}),
         tokens: { input: result.inputTokens ?? null, output: result.outputTokens ?? null },
         droppedFromKnowledgeBase,
         ...(droppedFromKnowledgeBase ? { note: "Listing page: data goes to the review queue, not the knowledge base" } : {}),

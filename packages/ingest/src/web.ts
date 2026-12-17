@@ -82,11 +82,36 @@ const LOW_VALUE = /(careers?|jobs|vacanc|blog|news|privacy|cookie|sitemap|useful
 export function urlPriority(url: string, start: string): number {
   if (url === start) return 0;
   const path = new URL(url).pathname + new URL(url).search;
-  if (isListingPath(path) && /\d/.test(new URL(url).pathname)) return 1; // listing detail pages (usually have an id)
+  if (LOW_VALUE.test(path)) return 9;                                     // blogs etc., even "/blog/rental-prices"
+  if (isListingDetailPath(path)) return 1;                                // one property
   if (isListingPath(path)) return 2;                                      // listing indexes
   if (KEY_PAGE.test(path)) return 3;
-  if (LOW_VALUE.test(path)) return 9;
   return 5;
+}
+
+// One property's page: /property/12-high-st, /properties/the-residence-m1, /homes/1256, /to-let/123-flat-2.
+// Not an index (/property-search, /properties?page=2) and not a sales page.
+const DETAIL_SEGMENT = /\/(property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|flats?|apartments?)\/[^/?#]+/i;
+const NOT_DETAIL = /(search|results|for-sale|homes-for-sale|sales?\b|buy|sold|area|guide|page\/\d)/i;
+export function isListingDetailPath(path: string): boolean {
+  if (LOW_VALUE.test(path) || NOT_LISTING.test(path)) return false;
+  if (DETAIL_SEGMENT.test(path) && !NOT_DETAIL.test(path)) return true;
+  return isListingPath(path) && /\d/.test(path.split("?")[0]!); // older pattern: listing path with an id
+}
+
+/** Same-site links on a page that look like individual property pages, in page order. */
+export function listingDetailLinks(links: string[], start: string): string[] {
+  const origin = new URL(start).origin;
+  const out: string[] = [];
+  for (const raw of links) {
+    let u: URL;
+    try { u = new URL(raw); } catch { continue; }
+    if (u.origin !== origin || SKIP_EXT.test(u.pathname)) continue;
+    u.hash = "";
+    const url = normaliseUrl(u.toString());
+    if (isListingDetailPath(u.pathname + u.search) && !out.includes(url)) out.push(url);
+  }
+  return out;
 }
 
 export function rankUrls(urls: string[], start: string): string[] {
