@@ -80,19 +80,29 @@ export async function addPhoneNumber(input: {
 }
 
 /** Point a number at a business (or release it with businessId = null). Demo numbers can expire. */
-export async function assignPhoneNumber(number: string, businessId: string | null, expiresAt: string | null): Promise<PhoneNumber | null> {
+export async function assignPhoneNumber(
+  number: string,
+  businessId: string | null,
+  expiresAt: string | null,
+  purpose?: PhoneNumberPurpose,
+): Promise<PhoneNumber | null> {
+  // Only demo numbers expire; client and website-demo lines are never reclaimed.
+  const expires = businessId && (purpose ?? "demo") === "demo" ? expiresAt : null;
   const rows = await db()<PhoneNumber[]>`
     update phone_numbers
     set business_id = ${businessId},
         assigned_at = ${businessId ? new Date().toISOString() : null},
-        expires_at = ${businessId ? expiresAt : null}
+        expires_at = ${expires},
+        purpose = coalesce(${purpose ?? null}, purpose)
     where number = ${number}
     returning *`;
   return rows[0] ?? null;
 }
 
-export async function deletePhoneNumber(number: string): Promise<void> {
-  await db()`delete from phone_numbers where number = ${number}`;
+/** Remove a placeholder number from the pool. Real Twilio numbers are never deleted here (release them instead). */
+export async function deletePhoneNumber(number: string): Promise<boolean> {
+  const rows = await db()`delete from phone_numbers where number = ${number} and twilio_sid is null returning number`;
+  return rows.length > 0;
 }
 
 /**

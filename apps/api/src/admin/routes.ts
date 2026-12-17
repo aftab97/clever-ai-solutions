@@ -172,9 +172,11 @@ export async function adminRoutes(app: FastifyInstance) {
     return addPhoneNumber({ ...req.body, number: number! });
   });
 
-  app.post<{ Params: { number: string }; Body: { business_id: string | null; expires_at?: string | null } }>("/phone-numbers/:number/assign", async (req) => {
+  app.post<{ Params: { number: string }; Body: { business_id: string | null; expires_at?: string | null; purpose?: PhoneNumberPurpose } }>("/phone-numbers/:number/assign", async (req) => {
     if (req.body.business_id) await businessOr404(req.body.business_id);
-    const n = await assignPhoneNumber(decodeURIComponent(req.params.number), req.body.business_id, req.body.expires_at ?? null);
+    const purpose = req.body.purpose;
+    if (purpose && !["client", "demo", "public_demo"].includes(purpose)) throw new HttpError(400, "purpose must be client, demo or public_demo");
+    const n = await assignPhoneNumber(decodeURIComponent(req.params.number), req.body.business_id, req.body.expires_at ?? null, purpose);
     if (!n) throw new HttpError(404, "Number not found");
     return n;
   });
@@ -200,7 +202,8 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   app.delete<{ Params: { number: string } }>("/phone-numbers/:number", async (req) => {
-    await deletePhoneNumber(decodeURIComponent(req.params.number));
+    const removed = await deletePhoneNumber(decodeURIComponent(req.params.number));
+    if (!removed) throw new HttpError(400, "Only placeholder numbers (not on Twilio) can be removed. Release a Twilio number instead.");
     return { ok: true };
   });
 

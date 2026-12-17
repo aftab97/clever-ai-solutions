@@ -44,6 +44,11 @@ export function NumbersPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["numbers"] }),
   });
 
+  const remove = useMutation({
+    mutationFn: (n: PhoneNumber) => api(`/phone-numbers/${encodeURIComponent(n.number)}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["numbers"] }),
+  });
+
   usePageHeader({
     title: "Phone numbers",
     subtitle: "Which business each number answers for, and which are free to reuse",
@@ -107,6 +112,12 @@ export function NumbersPage() {
                     <LinkButton onClick={() => setAssigning(n)}>{n.business_id ? "Reassign" : "Assign"}</LinkButton>
                     {n.business_id && n.purpose !== "public_demo" && (
                       <LinkButton tone="red" disabled={release.isPending} onClick={() => release.mutate(n)}>Release</LinkButton>
+                    )}
+                    {!n.twilio_sid && (
+                      <LinkButton tone="red" disabled={remove.isPending}
+                        onClick={() => { if (window.confirm(`Remove ${n.number} from the pool? It isn't a Twilio number, so nothing is cancelled on Twilio. Call history stays with the business.`)) remove.mutate(n); }}>
+                        Remove
+                      </LinkButton>
                     )}
                   </TD>
                 </TR>
@@ -192,11 +203,18 @@ function AssignModal({ number, businesses, onClose }: { number: PhoneNumber | nu
   const qc = useQueryClient();
   const [businessId, setBusinessId] = useState("");
   const [days, setDays] = useState("7");
+  const [purpose, setPurpose] = useState<"" | "client" | "demo" | "public_demo">("");
   const target = businesses.find((b) => b.id === businessId);
+  // Default from the business: demos get a demo line, everyone else a client line.
+  const effectivePurpose = purpose || (target?.status === "demo" ? "demo" : "client");
   const assign = useMutation({
     mutationFn: () =>
       api(`/phone-numbers/${encodeURIComponent(number!.number)}/assign`, {
-        body: { business_id: businessId, expires_at: target?.status === "demo" ? new Date(Date.now() + Number(days) * 86400_000).toISOString() : null },
+        body: {
+          business_id: businessId,
+          purpose: effectivePurpose,
+          expires_at: effectivePurpose === "demo" ? new Date(Date.now() + Number(days) * 86400_000).toISOString() : null,
+        },
       }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["numbers"] }); onClose(); },
   });
@@ -212,7 +230,15 @@ function AssignModal({ number, businesses, onClose }: { number: PhoneNumber | nu
               {businesses.map((b) => <option key={b.id} value={b.id}>{b.name}{b.branch_name ? ` (${b.branch_name})` : ""}</option>)}
             </Select>
           </FormField>
-          {target?.status === "demo" && (
+          <FormField label="Use" htmlFor="purpose"
+            hint="Demo lines can be reclaimed after they expire or go quiet for 7 days. Client and website demo lines are never reassigned automatically.">
+            <Select id="purpose" value={effectivePurpose} onChange={(e) => setPurpose(e.target.value as typeof purpose)}>
+              <option value="demo">Prospect demo (expires)</option>
+              <option value="client">Client line</option>
+              <option value="public_demo">Website demo line (permanent)</option>
+            </Select>
+          </FormField>
+          {effectivePurpose === "demo" && (
             <FormField label="Demo length (days)" htmlFor="days"><Input id="days" type="number" min={1} max={60} value={days} onChange={(e) => setDays(e.target.value)} /></FormField>
           )}
         </ModalContent>
