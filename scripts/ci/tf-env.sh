@@ -18,6 +18,8 @@ echo "TF_VAR_optional_secrets=[$(IFS=,; echo "${have[*]:-}")]"
 current="$(gcloud run services describe cas-api --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
 echo "CURRENT_IMAGE=$current"
 echo "TF_VAR_base_image=$current"
+# A fresh cas-api revision on every deploy, so rotated secrets are picked up and a failed revision is never reused.
+echo "TF_VAR_deploy_id=${GITHUB_RUN_ID:-manual}-${GITHUB_RUN_ATTEMPT:-1}"
 
 # The browser renderer's own image, only if it exists and is healthy (a failed renderer is removed and recreated).
 renderer_ready="$(gcloud run services describe cas-browser --project "$PROJECT_ID" --region "$REGION" --format='value(status.conditions[0].status)' 2>/dev/null || true)"

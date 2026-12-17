@@ -166,6 +166,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = "twilio"
       }
       env {
+        name  = "DEPLOY_ID"
+        value = var.deploy_id
+      }
+      env {
         name  = "RENDERER_URL"
         value = local.renderer_url
       }

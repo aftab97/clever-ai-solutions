@@ -81,3 +81,9 @@ variable "renderer_current_image" {
   type        = string
   default     = ""
 }
+
+variable "deploy_id" {
+  description = "Set by CI to the run id. Changes the revision template on every deploy, so Cloud Run always creates a fresh revision (which reads the current secret values) instead of reusing a failed one."
+  type        = string
+  default     = "manual"
+}
