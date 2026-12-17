@@ -92,8 +92,12 @@ async function applyListing(businessId: string, d: Record<string, unknown>, sour
     `${type === "sale" ? "WEBS" : "WEB"}-${createHash("sha1").update(address.toLowerCase()).digest("hex").slice(0, 6).toUpperCase()}`;
 
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
-  const saleStatus = (["under_offer", "sold_stc", "withdrawn"] as const).find((x) => x === d.status);
-  const rentStatus = (["let_agreed", "withdrawn"] as const).find((x) => x === d.status);
+  // ...and a sale marked "let agreed" by mistake is under offer, never available.
+  const saleStatus = d.status === "let_agreed" ? "under_offer" as const
+    : (["under_offer", "sold_stc", "withdrawn"] as const).find((x) => x === d.status);
+  // Agencies often label a let property "under offer" or "let STC": for a rental that means let agreed.
+  const rentStatus = d.status === "under_offer" || d.status === "sold_stc" ? "let_agreed" as const
+    : (["let_agreed", "withdrawn"] as const).find((x) => x === d.status);
   const input: PropertyInput = {
     ref,
     address,
