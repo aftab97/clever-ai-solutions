@@ -1,6 +1,6 @@
 // Headless-browser fetch for pages that build their content with JavaScript (typically listings loaded
 // from the agency's property software). Used two ways:
-//   - production: the cas-renderer Cloud Run service runs renderWithBrowser() (see apps/api/src/renderer-server.ts),
+//   - production: the cas-browser Cloud Run service runs renderWithBrowser() (see apps/api/src/renderer-server.ts),
 //     and the crawler calls it over HTTP (renderPage() below), so Chromium never runs next to live calls;
 //   - local dev / tests: with no RENDERER_URL, renderPage() runs Chromium in-process.
 
@@ -124,7 +124,7 @@ async function rendererToken(audience: string): Promise<string | null> {
   }
 }
 
-/** Render via the cas-renderer service when RENDERER_URL is set, otherwise in-process. */
+/** Render via the cas-browser service when RENDERER_URL is set, otherwise in-process. */
 export async function renderPage(url: string): Promise<RenderedPage> {
   const base = process.env.RENDERER_URL?.replace(/\/$/, "");
   if (!base) return renderWithBrowser(url);

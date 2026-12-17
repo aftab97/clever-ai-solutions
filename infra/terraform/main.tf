@@ -27,7 +27,7 @@ locals {
   # Cloud Run's deterministic URL (https://SERVICE-PROJECT_NUMBER.REGION.run.app) unless a custom domain is set,
   # so Vapi webhook URLs are right on the very first deploy.
   public_base_url = var.public_base_url != "" ? var.public_base_url : "https://cas-api-${data.google_project.this.number}.${var.region}.run.app"
-  renderer_url    = "https://cas-renderer-${data.google_project.this.number}.${var.region}.run.app"
+  renderer_url    = "https://cas-browser-${data.google_project.this.number}.${var.region}.run.app"
 
   # The deploy applies twice: first with the image already running (base), then with the new one.
   # On the base apply the renderer keeps its own image (or isn't created yet); it moves on the second apply.
@@ -214,7 +214,7 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
   member   = "allUsers"
 }
 
-# ------------------------------------------------------------------ cas-renderer
+# ------------------------------------------------------------------ cas-browser (renderer)
 # Headless Chromium for the crawler's browser fallback. Same image as cas-api, started with RENDERER_MODE=true.
 # Private (only cas-api may call it), scales to zero, and is billed only while rendering, so it costs ~nothing
 # between crawls and never competes with live calls for CPU or memory.
@@ -224,10 +224,21 @@ resource "google_service_account" "renderer" {
   display_name = "Clever AI Solutions renderer (no permissions)"
 }
 
-resource "google_cloud_run_v2_service" "renderer" {
-  count    = local.renderer_image == "" ? 0 : 1
-  name     = "cas-renderer"
-  location = var.region
+# The first attempt ("cas-renderer") was created from an image without renderer mode and never became healthy.
+# Stop managing it without deleting it (Cloud Run services are deletion-protected); it serves nothing and costs
+# nothing at zero instances. Delete it by hand whenever: gcloud run services delete cas-renderer --region europe-west2
+removed {
+  from = google_cloud_run_v2_service.renderer
+  lifecycle {
+    destroy = false
+  }
+}
+
+resource "google_cloud_run_v2_service" "browser" {
+  count               = local.renderer_image == "" ? 0 : 1
+  name                = "cas-browser"
+  location            = var.region
+  deletion_protection = false # stateless: safe for Terraform to replace or remove
   ingress  = "INGRESS_TRAFFIC_ALL" # reachable, but IAM below only lets cas-api invoke it
 
   template {
@@ -270,9 +281,9 @@ resource "google_cloud_run_v2_service" "renderer" {
   }
 }
 
-resource "google_cloud_run_v2_service_iam_member" "renderer_invoker" {
+resource "google_cloud_run_v2_service_iam_member" "browser_invoker" {
   count    = local.renderer_image == "" ? 0 : 1
-  name     = google_cloud_run_v2_service.renderer[0].name
+  name     = google_cloud_run_v2_service.browser[0].name
   location = var.region
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.api.email}"

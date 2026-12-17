@@ -1,4 +1,4 @@
-// cas-renderer: a small private service that opens pages in headless Chromium for the crawler.
+// cas-browser: a small private service that opens pages in headless Chromium for the crawler.
 // Same image as the API, started with RENDERER_MODE=true. Cloud Run IAM allows only the cas-api service
 // account to call it, so it has no token of its own. Scales to zero between crawls.
 import { closeBrowser, renderWithBrowser } from "@cas/ingest";

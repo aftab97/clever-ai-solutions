@@ -77,7 +77,7 @@ variable "base_image" {
 }
 
 variable "renderer_current_image" {
-  description = "Set by CI: the image the cas-renderer service currently serves, or empty if it doesn't exist or isn't healthy."
+  description = "Set by CI: the image the cas-browser service currently serves, or empty if it doesn't exist or isn't healthy."
   type        = string
   default     = ""
 }

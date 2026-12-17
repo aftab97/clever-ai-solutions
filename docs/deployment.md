@@ -43,7 +43,7 @@ Then, after the first deploy: `./scripts/setup.sh seed` for the fictional demo a
 Optional secrets are mounted only if they have a value at deploy time, so after adding one, redeploy
 (Run workflow). The first four must have values or the deploy stops with a clear error.
 
-## cas-renderer (headless browser for the crawler)
+## cas-browser (headless browser for the crawler)
 
 A second Cloud Run service from the same image (`RENDERER_MODE=true`): headless Chromium that the crawler calls
 when a plain download misses a page's content (listings loaded by JavaScript). Private: only the `cas-api` service
