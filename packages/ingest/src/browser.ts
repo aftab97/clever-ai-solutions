@@ -5,7 +5,7 @@
 //   - local dev / tests: with no RENDERER_URL, renderPage() runs Chromium in-process.
 
 export type RenderedPage =
-  | { ok: true; html: string; finalUrl: string; data: { url: string; json: unknown }[]; ms: number }
+  | { ok: true; html: string; finalUrl: string; data: { url: string; json: unknown }[]; ms: number; note?: string }
   | { ok: false; error: string; code: string; retryable: boolean };
 
 const USER_AGENT = "Mozilla/5.0 (compatible; CleverAIBot/0.1; +knowledge-base import for a client of Clever AI Solutions) Chrome/131";
@@ -28,34 +28,51 @@ export function isPublicHttpUrl(raw: string, allowLocal = process.env.CRAWL_ALLO
 // ------------------------------------------------------------------ in-process Chromium
 type Browser = { newContext(o: unknown): Promise<any>; close(): Promise<void>; isConnected(): boolean };
 let browserPromise: Promise<Browser> | null = null;
+// Some sites (Brentwood Lettings, Reside, Dec 2026) drop Chromium's HTTP/2 connection
+// (net::ERR_HTTP2_PROTOCOL_ERROR) while plain downloads work. A second browser with HTTP/2 off is used for those.
+let http1Promise: Promise<Browser> | null = null;
 
-async function browser(): Promise<Browser> {
-  if (browserPromise) {
-    const b = await browserPromise.catch(() => null);
+async function launch(http1: boolean): Promise<Browser> {
+  const { chromium } = await import("playwright");
+  return chromium.launch({
+    headless: true,
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+    args: ["--disable-dev-shm-usage", "--no-sandbox", ...(http1 ? ["--disable-http2"] : [])],
+  }) as unknown as Browser;
+}
+
+async function browser(http1 = false): Promise<Browser> {
+  const current = http1 ? http1Promise : browserPromise;
+  if (current) {
+    const b = await current.catch(() => null);
     if (b?.isConnected()) return b;
   }
-  browserPromise = (async () => {
-    const { chromium } = await import("playwright");
-    return chromium.launch({
-      headless: true,
-      executablePath: process.env.CHROMIUM_PATH || undefined,
-      args: ["--disable-dev-shm-usage", "--no-sandbox"],
-    }) as unknown as Browser;
-  })();
-  return browserPromise;
+  const next = launch(http1);
+  if (http1) http1Promise = next;
+  else browserPromise = next;
+  return next;
+}
+
+/** Render, retrying once over HTTP/1.1 when the site rejects Chromium's HTTP/2. */
+export async function renderWithBrowser(url: string, timeoutMs = 30_000): Promise<RenderedPage> {
+  const first = await renderOnce(url, timeoutMs, false);
+  if (first.ok || !/ERR_HTTP2_PROTOCOL_ERROR|ERR_SPDY/i.test(first.error)) return first;
+  const retry = await renderOnce(url, timeoutMs, true);
+  return retry.ok ? { ...retry, note: "HTTP/2 refused by the site; rendered over HTTP/1.1" } : retry;
 }
 
 const looksLikeData = (text: string) => /(price|rent|pcm|bed(room)?s?|propert|listing|address|postcode|available)/i.test(text);
 
 /** Open the page in Chromium, wait for its data to load, return the rendered HTML and any JSON it fetched. */
-export async function renderWithBrowser(url: string, timeoutMs = 30_000): Promise<RenderedPage> {
+async function renderOnce(url: string, timeoutMs: number, http1: boolean): Promise<RenderedPage> {
   if (!isPublicHttpUrl(url)) return { ok: false, code: "blocked_url", retryable: false, error: "Not a public web address" };
   const t0 = Date.now();
   let context: any;
   try {
-    context = await (await browser()).newContext({ userAgent: USER_AGENT, viewport: { width: 1366, height: 900 }, javaScriptEnabled: true });
+    context = await (await browser(http1)).newContext({ userAgent: USER_AGENT, viewport: { width: 1366, height: 900 }, javaScriptEnabled: true });
   } catch (err) {
-    browserPromise = null;
+    if (http1) http1Promise = null;
+    else browserPromise = null;
     return { ok: false, code: "renderer_unavailable", retryable: true, error: `Couldn't start the browser: ${(err as Error).message.split("\n")[0]}` };
   }
   const data: { url: string; json: unknown }[] = [];
@@ -100,9 +117,12 @@ export async function renderWithBrowser(url: string, timeoutMs = 30_000): Promis
 }
 
 export async function closeBrowser() {
-  const b = await browserPromise?.catch(() => null);
+  for (const p of [browserPromise, http1Promise]) {
+    const b = await p?.catch(() => null);
+    await b?.close().catch(() => {});
+  }
   browserPromise = null;
-  await b?.close().catch(() => {});
+  http1Promise = null;
 }
 
 // ------------------------------------------------------------------ remote renderer (production)
