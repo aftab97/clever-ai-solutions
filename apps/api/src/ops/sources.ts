@@ -46,7 +46,7 @@ export type LogQuery = { minutes: number; severity: string; limit: number; q?: s
 export type LogItem = {
   time: string; severity: string; source: "app" | "request" | "system"; message: string;
   http?: { method?: string; path?: string; query?: string; status?: number; latency?: string; userAgent?: string; remoteIp?: string };
-  data?: Record<string, unknown>; revision?: string;
+  data?: Record<string, unknown>; revision?: string; service?: string;
 };
 
 const SEVERITIES = ["DEFAULT", "DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY"];
@@ -65,7 +65,7 @@ export async function cloudRunLogs(q: LogQuery): Promise<SourceResult<LogItem>> 
     const since = new Date(Date.now() - q.minutes * 60_000).toISOString();
     const filter = [
       'resource.type="cloud_run_revision"',
-      'resource.labels.service_name="cas-api"',
+      '(resource.labels.service_name="cas-api" OR resource.labels.service_name="cas-browser")',
       `timestamp>=${quote(since)}`,
       `severity>=${severity}`,
       'NOT httpRequest.requestUrl:"/api/ops"',
@@ -104,6 +104,7 @@ export async function cloudRunLogs(q: LogQuery): Promise<SourceResult<LogItem>> 
         http: h ? scrub({ method: h.requestMethod, path, query, status: h.status, latency: h.latency, userAgent: h.userAgent, remoteIp: h.remoteIp }, mode()) : undefined,
         data: Object.keys(extra).length ? scrub(extra, mode()) : undefined,
         revision: e.resource?.labels?.revision_name,
+        service: e.resource?.labels?.service_name,
       };
     });
     return { ok: true, items };
@@ -198,6 +199,37 @@ export async function recentNotifications(minutes: number, limit: number): Promi
         summary: r.body.slice(0, 300), error: r.error, providerId: r.provider_id,
       }, mode())),
     };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// ------------------------------------------------------------------ Pipeline runs (crawls, embeds, provisioning)
+export async function pipelineRuns(minutes: number, limit: number, runId?: string): Promise<SourceResult<Record<string, unknown>>> {
+  try {
+    const runs = await db()<Record<string, unknown>[]>`
+      select r.id, r.kind, r.status, r.error, r.params, r.summary, r.created_at, r.started_at, r.finished_at, b.name as business, b.slug
+      from pipeline_runs r left join businesses b on b.id = r.business_id
+      where ${runId ? db()`r.id = ${runId}` : db()`r.created_at > now() - make_interval(mins => ${minutes})`}
+      order by r.created_at desc limit ${limit}`;
+    const items = [];
+    for (const r of runs) {
+      const steps = await db()<{ stage: string; target: string | null; status: string; attempts: number; error: string | null; output: Record<string, unknown>; started_at: string | null; finished_at: string | null }[]>`
+        select stage, target, status, attempts, error, output, started_at, finished_at from pipeline_steps where run_id = ${r.id as string} order by seq`;
+      const counts: Record<string, number> = {};
+      for (const st of steps) counts[`${st.stage}:${st.status}`] = (counts[`${st.stage}:${st.status}`] ?? 0) + 1;
+      items.push(scrub({
+        ...r,
+        counts,
+        browserPages: steps.filter((st) => st.output?.fetchedWith === "browser").length,
+        steps: steps.map((st) => ({
+          stage: st.stage, target: st.target, status: st.status, attempts: st.attempts, error: st.error,
+          ms: st.started_at && st.finished_at ? Date.parse(st.finished_at) - Date.parse(st.started_at) : null,
+          output: Object.fromEntries(Object.entries(st.output ?? {}).filter(([k]) => k !== "urls")),
+        })),
+      }, mode()));
+    }
+    return { ok: true, items };
   } catch (err) {
     return fail(err);
   }

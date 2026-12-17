@@ -3,7 +3,7 @@
 // Output is redacted (see redact.ts): no transcripts, no caller numbers, no secrets.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
-import { cloudRunLogs, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";
+import { cloudRunLogs, pipelineRuns, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";
 
 const clamp = (v: unknown, min: number, max: number, dflt: number) => {
   const n = Number(v);
@@ -23,7 +23,7 @@ function limited(ip: string): boolean {
   return ++h.n > 60;
 }
 
-type Query = { minutes?: string; severity?: string; limit?: string; q?: string; callId?: string };
+type Query = { minutes?: string; severity?: string; limit?: string; q?: string; callId?: string; runId?: string };
 
 export async function opsRoutes(app: FastifyInstance) {
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -43,6 +43,7 @@ export async function opsRoutes(app: FastifyInstance) {
       "/api/ops/vapi/calls?limit=20": "Vapi's record of recent calls (status, endedReason, duration, cost)",
       "/api/ops/twilio?minutes=60&limit=50": "Twilio error alerts and recent calls",
       "/api/ops/notifications?minutes=60&limit=50": "texts, alert calls and emails we tried to send, with status and error",
+      "/api/ops/pipeline?minutes=180&limit=5&runId=": "recent pipeline runs (crawls, embeds, provisioning) with every step, status, timing and error",
     },
   }));
 
@@ -61,6 +62,9 @@ export async function opsRoutes(app: FastifyInstance) {
 
   app.get<{ Querystring: Query }>("/twilio", { logLevel: "warn" }, async (req) =>
     twilioActivity(clamp(req.query.minutes, 1, 1440, 60), clamp(req.query.limit, 1, 200, 50)));
+
+  app.get<{ Querystring: Query }>("/pipeline", { logLevel: "warn" }, async (req) =>
+    pipelineRuns(clamp(req.query.minutes, 1, 10080, 180), clamp(req.query.limit, 1, 20, 5), req.query.runId?.match(/^[0-9a-f-]{36}$/i)?.[0]));
 
   app.get<{ Querystring: Query }>("/notifications", { logLevel: "warn" }, async (req) =>
     recentNotifications(clamp(req.query.minutes, 1, 10080, 60), clamp(req.query.limit, 1, 200, 50)));

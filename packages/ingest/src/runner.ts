@@ -31,7 +31,7 @@ async function renderModeFor(businessId: string): Promise<CrawlRenderMode> {
   return m === "always" || m === "never" ? m : "auto";
 }
 
-type Logger = { error: (obj: unknown, msg?: string) => void };
+type Logger = { error: (obj: unknown, msg?: string) => void; info?: (obj: unknown, msg?: string) => void; warn?: (obj: unknown, msg?: string) => void };
 let log: Logger = console;
 export function setPipelineLogger(l: Logger) {
   log = l;
@@ -45,13 +45,23 @@ export type StepResult = { status?: "succeeded" | "skipped"; output: StepOutput 
 /** Run a step body with status bookkeeping. Returns the output, or null if the step failed. */
 export async function runStep(step: PipelineStep, body: () => Promise<StepResult>): Promise<StepOutput | null> {
   await startStep(step.id);
+  const t0 = Date.now();
+  const base = { event: "pipeline_step", runId: step.run_id, businessId: step.business_id, stage: step.stage, target: step.target };
   try {
     const { status = "succeeded", output } = await body();
     await finishStep(step.id, status, output);
+    // One line per step: what happened, how (download or browser), and why it was skipped, if it was.
+    const o = output as Record<string, unknown>;
+    log.info?.(
+      { ...base, status, ms: Date.now() - t0, fetchedWith: o.fetchedWith, browserReason: o.browserReason, dataResponses: o.dataResponses,
+        pages: o.pages, startPageVia: o.startPageVia, pageType: o.pageType, extracted: o.extracted, reason: o.reason, action: o.action, topic: o.topic },
+      `${step.stage} ${status}: ${step.target ?? ""}`,
+    );
     return output;
   } catch (err) {
     const c = classifyError(err);
     await finishStep(step.id, "failed", { errorCode: c.code, retryable: c.retryable, ...(c.details ? { errorDetails: c.details } : {}) }, c.message);
+    log.warn?.({ ...base, status: "failed", ms: Date.now() - t0, errorCode: c.code, retryable: c.retryable, error: c.message }, `${step.stage} failed: ${step.target ?? ""}`);
     return null;
   }
 }
