@@ -168,13 +168,13 @@ function BuyNumberModal({ open, onClose }: { open: boolean; onClose: () => void 
       <ModalContent>
         {buy.error && <Alert tone="red">{(buy.error as Error).message}</Alert>}
         {buy.data ? (
-          <Alert tone="green" title="Number bought">{buy.data.number} is in the pool. Run Sync from Twilio to register it with Vapi.</Alert>
+          <Alert tone="green" title="Number bought">{buy.data.number} is in the pool. Next: click Sync from Twilio to register it with Vapi, then assign it to a business.</Alert>
         ) : (
           <>
             <Alert tone="yellow" title="This charges your Twilio account">
               Twilio bills a monthly fee per number. It uses your approved UK regulatory bundle (TWILIO_BUNDLE_SID and TWILIO_ADDRESS_SID).
             </Alert>
-            <FormField label="Area code (optional)" htmlFor="area" hint="e.g. 20 for London. Leave blank for any UK local number.">
+            <FormField label="Area code (optional)" htmlFor="area" hint="20 for London (020). Leave blank for any UK local number.">
               <Input id="area" value={areaCode} onChange={(e) => setAreaCode(e.target.value)} placeholder="20" />
             </FormField>
           </>

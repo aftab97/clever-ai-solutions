@@ -151,10 +151,13 @@ export async function buyUkNumber(areaCode?: string): Promise<{ number: string; 
   if (!bundleSid || !addressSid) {
     throw new PipelineError("not_configured", "TWILIO_BUNDLE_SID and TWILIO_ADDRESS_SID are needed to buy UK numbers (from your approved regulatory bundle)", false);
   }
-  const query = new URLSearchParams({ VoiceEnabled: "true", PageSize: "1", ...(areaCode ? { Contains: areaCode } : {}) });
+  // Twilio's Contains matches anywhere in the number, so ask for a batch and keep only numbers that really
+  // start with the area code (20 → +4420…, London). "020" and "+4420" are accepted too.
+  const code = areaCode?.replace(/\D/g, "").replace(/^44/, "").replace(/^0/, "") ?? "";
+  const query = new URLSearchParams({ VoiceEnabled: "true", PageSize: "50", ...(code ? { Contains: code } : {}) });
   const available = await twilioGet<{ available_phone_numbers: { phone_number: string }[] }>(`AvailablePhoneNumbers/GB/Local.json?${query}`);
-  const pick = available.available_phone_numbers[0]?.phone_number;
-  if (!pick) throw new PipelineError("none_available", "No UK local numbers available for that search", true);
+  const pick = available.available_phone_numbers.map((n) => n.phone_number).find((n) => !code || n.startsWith(`+44${code}`));
+  if (!pick) throw new PipelineError("none_available", code ? `No UK local numbers starting 0${code} available right now. Try again later or another area code.` : "No UK local numbers available", true);
 
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/IncomingPhoneNumbers.json`, {
     method: "POST",
