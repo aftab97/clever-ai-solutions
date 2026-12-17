@@ -1,6 +1,8 @@
 // Outbound texts and alert calls. NOTIFIER=console records them without sending (dev, demos);
 // NOTIFIER=twilio sends via Twilio's REST API. Every attempt is stored in `notifications`.
-import { insertNotification } from "@cas/db";
+// sms()/call() return true only when the message actually went out, so callers never tell a caller
+// "a text is on its way" (or "the on-call manager has been alerted") when it hasn't.
+import { insertNotification, numbersForBusiness } from "@cas/db";
 import { config } from "./config";
 
 /** Normalise UK numbers ("07700 900123", "447700900123") to E.164 ("+447700900123"). */
@@ -30,21 +32,39 @@ async function twilio(path: string, form: Record<string, string>): Promise<strin
   return body.sid ?? "";
 }
 
+/** Voice calls can come from any of our Twilio numbers: the configured sender, else the business's own line. */
+async function voiceFrom(businessId: string | null): Promise<string> {
+  if (config.twilio.fromNumber) return config.twilio.fromNumber;
+  if (!businessId) return "";
+  const own = (await numbersForBusiness(businessId)).find((n) => n.twilio_sid);
+  return own?.number ?? "";
+}
+
 async function deliver(
   businessId: string | null,
   channel: "sms" | "voice",
   rawTo: string | null | undefined,
   body: string,
-  send: (to: string) => Promise<string>,
+  from: string,
+  send: (to: string, from: string) => Promise<string>,
 ): Promise<boolean> {
   if (!rawTo) return false;
   const to = toE164(rawTo);
   if (config.notifier !== "twilio") {
     await insertNotification({ business_id: businessId, channel, to_number: to, body, status: "logged", provider_id: null, error: null });
-    return true;
+    return false; // recorded for the admin console, but nothing was sent
+  }
+  if (!from) {
+    await insertNotification({
+      business_id: businessId, channel, to_number: to, body, status: "failed", provider_id: null,
+      error: channel === "sms"
+        ? "No TWILIO_FROM_NUMBER set (London 020 numbers can't send texts): not sent"
+        : "No Twilio number to call from: not sent",
+    });
+    return false;
   }
   try {
-    const sid = await send(to);
+    const sid = await send(to, from);
     await insertNotification({ business_id: businessId, channel, to_number: to, body, status: "sent", provider_id: sid, error: null });
     return true;
   } catch (err) {
@@ -55,11 +75,11 @@ async function deliver(
 
 export const notifier = {
   sms(businessId: string | null, to: string | null | undefined, body: string) {
-    return deliver(businessId, "sms", to, body, (dest) => twilio("Messages.json", { To: dest, From: config.twilio.fromNumber, Body: body }));
+    return deliver(businessId, "sms", to, body, config.twilio.fromNumber, (dest, from) => twilio("Messages.json", { To: dest, From: from, Body: body }));
   },
   /** Automated alert call that reads a message out (used for emergency escalation). */
   call(businessId: string | null, to: string | null | undefined, spoken: string) {
     const twiml = `<Response><Say language="en-GB">${escapeXml(spoken)}</Say><Pause length="1"/><Say language="en-GB">${escapeXml(spoken)}</Say></Response>`;
-    return deliver(businessId, "voice", to, spoken, (dest) => twilio("Calls.json", { To: dest, From: config.twilio.fromNumber, Twiml: twiml }));
+    return (async () => deliver(businessId, "voice", to, spoken, await voiceFrom(businessId), (dest, from) => twilio("Calls.json", { To: dest, From: from, Twiml: twiml })))();
   },
 };

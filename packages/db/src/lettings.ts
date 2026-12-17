@@ -28,19 +28,84 @@ export async function searchProperties(businessId: string, q: PropertySearch, li
 }
 
 /** Find one property by reference, or by part of its address. Includes let-agreed ones so the agent can say so. */
+// ------------------------------------------------------------------ address matching
+// Callers' addresses arrive through speech-to-text: "Cannonbury Rd flat 3" must find "Flat 3, 12 Canonbury Road".
+// Words are compared loosely (abbreviations, doubled letters, one typo); house and flat numbers must match exactly.
+
+const ABBREVIATIONS: Record<string, string> = {
+  rd: "road", st: "street", str: "street", ave: "avenue", av: "avenue", ln: "lane", sq: "square", gdns: "gardens",
+  pl: "place", cres: "crescent", ct: "court", dr: "drive", gr: "grove", tce: "terrace", ter: "terrace", hse: "house", mt: "mount",
+};
+const IGNORED = new Set(["flat", "apartment", "apt", "unit", "the", "no", "number", "london", "uk", "of", "at", "in", "on", "and"]);
+
+const squash = (w: string) => w.replace(/(.)\1+/g, "$1");
+
+export function addressTokens(text: string): { words: string[]; numbers: string[] } {
+  const raw = text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
+  const words: string[] = [];
+  const numbers: string[] = [];
+  for (const t of raw) {
+    if (/^\d+[a-z]?$/.test(t)) numbers.push(t);
+    else {
+      const w = ABBREVIATIONS[t] ?? t;
+      if (!IGNORED.has(w)) words.push(squash(w));
+    }
+  }
+  return { words, numbers };
+}
+
+function editDistanceAtMostOne(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else { i++; j++; }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+const wordMatches = (hint: string, candidates: string[]) =>
+  candidates.some((c) => c === hint || (hint.length >= 4 && editDistanceAtMostOne(hint, c)) || (hint.length >= 3 && c.startsWith(hint)));
+
+/** 0..1: share of the hint's words and numbers found in the property. Any number in the hint must be in the address. */
+export function addressScore(hint: string, p: Pick<Property, "address" | "area" | "postcode">): number {
+  const h = addressTokens(hint);
+  const t = addressTokens([p.address, p.area, p.postcode].filter(Boolean).join(" "));
+  if (!h.words.length && !h.numbers.length) return 0;
+  if (h.numbers.some((n) => !t.numbers.includes(n))) return 0;
+  const words = h.words.filter((w) => wordMatches(w, t.words)).length;
+  return (words + h.numbers.length) / (h.words.length + h.numbers.length);
+}
+
+export type PropertyMatch = { property: Property; score: number };
+
+/** Properties matching a spoken address, best first (score >= 0.6). */
+export async function matchProperties(businessId: string, hint: string): Promise<PropertyMatch[]> {
+  const all = await db()<Property[]>`select * from la_properties where business_id = ${businessId}`;
+  return all
+    .map((property) => ({ property, score: addressScore(hint, property) }))
+    .filter((m) => m.score >= 0.6)
+    .sort((a, b) => b.score - a.score || Number(b.property.status === "available") - Number(a.property.status === "available"));
+}
+
+/** One clear match, or null (none, or several equally good: ask the caller which). */
+export function clearBest(matches: PropertyMatch[]): Property | null {
+  const [best, second] = matches;
+  if (!best || best.score < 0.75) return null;
+  if (second && second.score >= best.score - 0.1) return null;
+  return best.property;
+}
+
 export async function findProperty(businessId: string, ref?: string, addressHint?: string): Promise<Property | null> {
-  const sql = db();
   if (ref) {
-    const rows = await sql<Property[]>`select * from la_properties where business_id = ${businessId} and upper(ref) = upper(${ref})`;
+    const rows = await db()<Property[]>`select * from la_properties where business_id = ${businessId} and upper(ref) = upper(${ref})`;
     if (rows[0]) return rows[0];
   }
-  if (addressHint) {
-    const like = `%${addressHint.trim()}%`;
-    const rows = await sql<Property[]>`
-      select * from la_properties where business_id = ${businessId} and (address ilike ${like} or area ilike ${like})
-      order by status = 'available' desc limit 1`;
-    if (rows[0]) return rows[0];
-  }
+  if (addressHint) return clearBest(await matchProperties(businessId, addressHint));
   return null;
 }
 

@@ -86,7 +86,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     function: {
       name: "book_viewing",
       description:
-        "Book a viewing slot and text the applicant a confirmation. Only call after the applicant has confirmed the slot and their details.",
+        "Book a viewing slot (and text a confirmation when texting is available). Only call after the applicant has confirmed the slot and their details. Use the returned say text.",
       parameters: {
         type: "object",
         properties: {
@@ -94,7 +94,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           slot_start: { type: "string", description: "The slot_start value returned by check_viewing_availability" },
           full_name: { type: "string" },
           mobile: { type: "string", description: "UK mobile, e.g. 07700900123" },
-          email: { type: "string" },
+          email: { type: "string", description: "Exactly as the caller confirmed it after you spelled it back" },
+          email_confirmed: { type: "boolean", description: "True only if you spelled the email back letter by letter and the caller said it's right" },
           notes: { type: "string", description: "Move date, pets, who is moving in, anything the negotiator should know" },
         },
         required: ["property_ref", "slot_start", "full_name", "mobile"],
@@ -151,7 +152,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         properties: {
           full_name: { type: "string" },
           mobile: { type: "string" },
-          email: { type: "string" },
+          email: { type: "string", description: "Exactly as the caller confirmed it after you spelled it back" },
+          email_confirmed: { type: "boolean", description: "True only if you spelled the email back and the caller said it's right" },
           property_address: { type: "string" },
           bedrooms: { type: "integer" },
           available_from: { type: "string", description: "YYYY-MM-DD or free text" },

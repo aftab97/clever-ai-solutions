@@ -47,7 +47,19 @@ const searchProperties: ToolHandler = async ({ business }, a) => {
 };
 
 const getPropertyDetails: ToolHandler = async ({ business }, a) => {
-  const p = await lettings.findProperty(business.id, str(a.property_ref), str(a.address_hint));
+  const ref = str(a.property_ref);
+  const hint = str(a.address_hint);
+  let p = ref ? await lettings.findProperty(business.id, ref) : null;
+  if (!p && hint) {
+    const matches = await lettings.matchProperties(business.id, hint);
+    p = lettings.clearBest(matches);
+    if (!p && matches.length) {
+      return {
+        possible_matches: matches.slice(0, 3).map((m) => ({ ref: m.property.ref, address: m.property.address, status: m.property.status })),
+        note: "More than one property could match. Ask which one they mean (read the addresses), then call get_property_details with the ref.",
+      };
+    }
+  }
   if (!p) return "That property isn't on our books, so it may be listed with another agent. Offer similar properties we have instead.";
   if (p.status !== "available") return { ...propertySummary(p), note: "This property is no longer available. Say so and offer similar ones." };
   return propertySummary(p);
@@ -101,15 +113,25 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
   const slots = await openSlots(business, property, londonToday(at));
   if (!slots.some((s) => s.slot_start === at.toISOString())) return "That slot has just gone. Check availability again and offer another.";
 
+  // Only keep an email the caller confirmed after it was spelled back (transcription often mangles them).
+  const email = bool(a.email_confirmed) === true ? str(a.email) ?? null : null;
   await lettings.insertViewing({
     business_id: business.id, property_id: property.id, call_id: callId, slot_start: at.toISOString(),
-    full_name: fullName, mobile, email: str(a.email) ?? null, notes: str(a.notes) ?? null,
+    full_name: fullName, mobile, email, notes: str(a.notes) ?? null,
   });
   const when = spokenLondon(at);
-  await notifier.sms(business.id, mobile,
+  const texted = await notifier.sms(business.id, mobile,
     `${business.name}: your viewing of ${property.address} is booked for ${when}. Reply or call us if you need to change it.`);
   await notifier.sms(business.id, business.alert_mobile, `New viewing: ${fullName} (${mobile}) for ${property.ref} ${property.address}, ${when}.`);
-  return { status: "booked", say: `Booked for ${when} at ${property.address}. A text confirmation is on its way.` };
+  return {
+    status: "booked",
+    text_sent: texted,
+    email_saved: !!email,
+    say: texted
+      ? `Booked for ${when} at ${property.address}. A text confirmation is on its way.`
+      : `Booked for ${when} at ${property.address}. The team has your details and will be in touch if anything changes.`,
+    note: "Use the say text. Never mention a text confirmation unless text_sent is true.",
+  };
 };
 
 const logMaintenanceRequest: ToolHandler = async ({ business, callId }, a) => {
@@ -130,10 +152,18 @@ const logMaintenanceRequest: ToolHandler = async ({ business, callId }, a) => {
     // Escalated in code, not left to the model.
     const summary = `EMERGENCY ${ref}: ${description} at ${address}. Tenant ${tenantName}, ${mobile}.`;
     const smsOk = await notifier.sms(business.id, business.on_call_mobile, summary);
-    await notifier.call(business.id, business.on_call_mobile,
-      `Emergency repair reported to ${business.name}. ${description} at ${address}. Please call the tenant, ${tenantName}, on ${mobile.split("").join(" ")}. Details have been sent by text.`);
-    if (smsOk) await lettings.markTicketEscalated(ticket.id);
-    return { ref, status: "escalated", say: `I've logged this as an emergency, reference ${ref}, and alerted the on-call property manager. They'll call you back on this number.` };
+    const callOk = await notifier.call(business.id, business.on_call_mobile,
+      `Emergency repair reported to ${business.name}. ${description} at ${address}. Please call the tenant, ${tenantName}, on ${mobile.split("").join(" ")}.${smsOk ? " Details have been sent by text." : ""}`);
+    if (smsOk || callOk) {
+      await lettings.markTicketEscalated(ticket.id);
+      return { ref, status: "escalated", say: `I've logged this as an emergency, reference ${ref}, and alerted the on-call property manager. They'll call you back on this number.` };
+    }
+    // Nobody could be alerted automatically: be honest, keep the caller safe.
+    return {
+      ref, status: "logged_not_escalated",
+      say: `I've logged this as an emergency, reference ${ref}, and flagged it for the team as a priority. If anyone is in danger, please call 999; for a gas smell, the gas emergency line is 0800 111 999.`,
+      note: "The on-call manager could NOT be alerted automatically. Do not say they have been alerted.",
+    };
   }
   await notifier.sms(business.id, business.alert_mobile, `Repair ${ref} (${urgency}): ${description} at ${address}. ${tenantName} ${mobile}.`);
   return {
@@ -154,7 +184,8 @@ const captureLandlordLead: ToolHandler = async ({ business, callId }, a) => {
     service_interest: str(a.service_interest) ?? "unsure", notes: str(a.notes) ?? null,
   };
   await insertLead({
-    business_id: business.id, call_id: callId, kind: "landlord", full_name: fullName, mobile, email: str(a.email) ?? null,
+    business_id: business.id, call_id: callId, kind: "landlord", full_name: fullName, mobile,
+    email: bool(a.email_confirmed) === true ? str(a.email) ?? null : null,
     summary: `Landlord enquiry: ${address}${details.bedrooms != null ? `, ${details.bedrooms} bed` : ""} (${details.service_interest})`,
     details,
   });
@@ -176,7 +207,7 @@ ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 - This is a phone call: one or two short sentences per reply, one question at a time.
 - Never read out long lists; offer at most two or three options.
 - Say prices naturally ("one thousand nine hundred and fifty pounds a month").
-- Read phone numbers back in groups to confirm them; spell back email addresses.
+- Read phone numbers back in groups to confirm them; spell email addresses back letter by letter before using them.
 - If you didn't catch something, ask again. Never guess names, numbers or addresses.
 
 ## Who is calling
@@ -187,6 +218,8 @@ Work out whether the caller is an applicant (wants to rent), a tenant (lives in 
 - If a property isn't on our books: say "That one isn't on our books, so it may be listed with another agent", never comment on other agents' listings, and offer similar properties we have. If nothing fits, register them with take_message for "lettings".
 - If a property is let agreed or unavailable, say so and offer up to two similar ones.
 - Viewings: check_viewing_availability, offer two slots, collect full name, mobile and email, then book_viewing. Confirm date, time and address back.
+- Emails: always spell the email back letter by letter ("a-f-t-a-b, dot, w-o-r-k, at gmail dot com") and ask "Is that right?" before booking. Set email_confirmed to true only if they say yes. If it's still unclear after one retry, book without the email and say the team will confirm by phone.
+- After booking, say exactly the say text from book_viewing. Never promise a text message unless the tool says one was sent.
 - Rules (Renters' Rights Act 2025, Tenant Fees Act 2019):
   - Never invite, suggest or accept an offer above the advertised rent. The advertised rent is the rent.
   - We can't ask for more than one month's rent in advance.
