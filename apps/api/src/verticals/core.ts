@@ -3,7 +3,7 @@ import { insertMessage, searchChunks } from "@cas/db";
 import { embedQuery } from "@cas/ingest";
 import type { Business, OfficeHours, WeekdayKey } from "@cas/shared";
 import { notifier } from "../notifier";
-import { str, type ToolHandler } from "./types";
+import { bool, str, type ToolHandler, UNCONFIRMED_MOBILE } from "./types";
 
 export const searchKnowledgeBase: ToolHandler = async ({ business }, args) => {
   const query = str(args.query);
@@ -22,6 +22,7 @@ export const takeMessage: ToolHandler = async ({ business, callId }, args) => {
   const mobile = str(args.mobile);
   const message = str(args.message);
   if (!callerName || !mobile || !message) return "Missing caller name, mobile or message. Ask the caller for it.";
+  if (bool(args.mobile_confirmed) !== true) return UNCONFIRMED_MOBILE;
   const priority = args.priority === "high" ? "high" : "normal";
   const forTeam = str(args.for_team) ?? "the team";
   await insertMessage({

@@ -11,7 +11,7 @@ import { notifier } from "../notifier";
 
 const isDemo = (b: Business) => isDemoBusiness(b, config.publicDemoSlug);
 import { describeHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
-import { bool, num, str, type CallContext, type ToolHandler, type VerticalModule } from "./types";
+import { bool, num, str, UNCONFIRMED_MOBILE, type CallContext, type ToolHandler, type VerticalModule } from "./types";
 
 const settingsOf = (b: Business) => b.settings as LettingSettings;
 
@@ -106,12 +106,13 @@ const checkViewingAvailability: ToolHandler = async ({ business }, a) => {
   return { slots: picks, note: "Offer two of these using the spoken text. Pass slot_start exactly when booking." };
 };
 
-const bookViewing: ToolHandler = async ({ business, callId, customerNumber }, a) => {
+const bookViewing: ToolHandler = async ({ business, callId }, a) => {
   const property = await lettings.findProperty(business.id, str(a.property_ref));
   const slotStart = str(a.slot_start);
   const fullName = str(a.full_name);
-  const mobile = str(a.mobile) ?? customerNumber ?? undefined;
+  const mobile = str(a.mobile);
   if (!property || !slotStart || !fullName || !mobile) return "Missing property, slot, name or mobile. Ask for what's missing.";
+  if (bool(a.mobile_confirmed) !== true) return UNCONFIRMED_MOBILE;
   const at = new Date(slotStart);
   if (Number.isNaN(at.getTime())) return "That slot time isn't valid. Check availability again.";
 
@@ -156,6 +157,8 @@ const logMaintenanceRequest: ToolHandler = async ({ business, callId }, a) => {
   const address = str(a.property_address);
   const description = str(a.description);
   if (!tenantName || !mobile || !address || !description) return "Missing name, mobile, address or description of the fault. Ask for it.";
+  // Emergencies are never held up; anything else waits for a confirmed number.
+  if (urgency !== "emergency" && bool(a.mobile_confirmed) !== true) return UNCONFIRMED_MOBILE;
   const ref = `MR-${Math.floor(10000 + Math.random() * 90000)}`;
   const ticket = await lettings.insertTicket({
     business_id: business.id, ref, call_id: callId, tenant_name: tenantName, mobile, property_address: address,
@@ -194,6 +197,7 @@ const captureLandlordLead: ToolHandler = async ({ business, callId }, a) => {
   const mobile = str(a.mobile);
   const address = str(a.property_address);
   if (!fullName || !mobile || !address) return "Missing name, mobile or property address. Ask for it.";
+  if (bool(a.mobile_confirmed) !== true) return UNCONFIRMED_MOBILE;
   const details = {
     property_address: address, bedrooms: num(a.bedrooms) ?? null, available_from: str(a.available_from) ?? null,
     service_interest: str(a.service_interest) ?? "unsure", notes: str(a.notes) ?? null,
@@ -228,8 +232,11 @@ ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 - Say prices naturally ("one thousand nine hundred and fifty pounds a month").
 - Read phone numbers back in groups to confirm them.
 - Spell email addresses back as capital letters separated by commas, e.g. "A, F, T, A, B, A, L, A, M, dot, W, O, R, K, at gmail dot com", so each letter is said as a letter.
-- ${callerId ? `Caller ID for this call: ${callerId}. If the caller says to use "the number I'm calling from" (or similar), use this number, read it back and confirm it.` : "The caller's number is withheld. If they say to use the number they're calling from, explain you can't see it and ask them to say it."}
-- Never make up a phone number, email or name. Only use what the caller said and confirmed, or the caller ID above.
+- Contact number, whenever you need one: ${callerId
+    ? `the caller ID is ${callerId}. Ask "Is ${callerId} the best number to contact you on?" If yes, use it. If no, ask for the best number, read it back in groups and confirm it.`
+    : "the caller's number is withheld, so ask for the best number to contact them on, read it back in groups and confirm it."}
+  Only pass mobile_confirmed true after the caller has confirmed the number.
+- Never make up a phone number, email or name. Only use what the caller said and confirmed.
 - If you didn't catch something, ask again. Never guess names, numbers or addresses.
 
 ## Who is calling

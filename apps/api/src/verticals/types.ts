@@ -26,3 +26,7 @@ export const num = (v: unknown): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 export const bool = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : undefined);
+
+/** Tools that store a contact number refuse it until the caller has confirmed it (see the prompt's contact-number steps). */
+export const UNCONFIRMED_MOBILE =
+  "The contact number isn't confirmed. Ask if the caller ID is the best number to reach them on (or ask for their number), read it back in groups, and call again with mobile_confirmed true.";

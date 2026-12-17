@@ -60,7 +60,7 @@ assert.ok(slot, JSON.stringify(avail));
 const before = (await db()`select count(*)::int as n from notifications where business_id = ${business!.id}`)[0]!.n;
 
 const unconfirmed = await tool("book_viewing", {
-  property_ref: "HW-1023", slot_start: slot, full_name: "Test Caller", mobile: "07700900123", email: "test.caller@example.com",
+  property_ref: "HW-1023", slot_start: slot, full_name: "Test Caller", mobile: "07700900123", mobile_confirmed: true, email: "test.caller@example.com",
 });
 assert.equal(unconfirmed.status, "booked", JSON.stringify(unconfirmed));
 assert.equal(unconfirmed.text_sent, false);
@@ -73,7 +73,7 @@ assert.ok((await db()`select count(*)::int as n from notifications where busines
 
 const slot2 = avail.slots?.[1]?.slot_start ?? slot;
 const confirmed = await tool("book_viewing", {
-  property_ref: "HW-1023", slot_start: slot2, full_name: "Test Caller", mobile: "07700900123",
+  property_ref: "HW-1023", slot_start: slot2, full_name: "Test Caller", mobile: "07700900123", mobile_confirmed: true,
   email: "test.caller@example.com", email_confirmed: true,
 });
 assert.equal(confirmed.email_saved, true, JSON.stringify(confirmed));
@@ -118,7 +118,7 @@ assert.match(mime, /multipart\/alternative/);
 
 const slot3 = avail.slots?.[2]?.slot_start ?? slot;
 const demoBooking = await tool("book_viewing", {
-  property_ref: "HW-1023", slot_start: slot3, full_name: "Test Caller", mobile: "07700900123",
+  property_ref: "HW-1023", slot_start: slot3, full_name: "Test Caller", mobile: "07700900123", mobile_confirmed: true,
   email: "test.caller@example.com", email_confirmed: true,
 });
 assert.equal(demoBooking.email_sent, false, "email isn't set up in tests");
@@ -129,17 +129,21 @@ assert.match(emailRow[0]?.error ?? "", /EMAIL_SENDER_USER/);
 assert.equal(emailRow[0]?.to_number, "test.caller@example.com");
 console.log("✓ demo greeting, demo-marked email and text, email recorded and never claimed when not sent");
 
-// Caller ID: the prompt knows it, letters are spelled as capitals, and a booking without a mobile uses it
+// Contact number: the agent asks whether the caller ID is the best number; tools refuse unconfirmed numbers
 const prompt = lettingAgent.buildPrompt(business!, new Date(), { callerNumber: "+447491950049" });
-assert.match(prompt, /Caller ID for this call: 07491 950049/);
+assert.match(prompt, /Is 07491 950049 the best number to contact you on\?/);
 assert.match(prompt, /capital letters separated by commas/);
 assert.match(lettingAgent.buildPrompt(business!, new Date(), {}), /number is withheld/);
 const slot4 = avail.slots?.[3]?.slot_start ?? slot;
 const noMobile = await tool("book_viewing", { property_ref: "HW-1023", slot_start: slot4, full_name: "Test Caller" });
-assert.equal(noMobile.status, "booked", JSON.stringify(noMobile));
-const v = await db()`select mobile from la_viewings where full_name = 'Test Caller' order by created_at desc limit 1`;
-assert.equal(v[0]!.mobile, "+447700900123", "fell back to the caller ID passed to the tool");
-console.log("✓ caller ID known to the agent and used when the caller says 'the number I'm calling from'");
+assert.match(noMobile, /Missing property, slot, name or mobile/, "no silent fallback to caller ID");
+const unconfirmed2 = await tool("book_viewing", { property_ref: "HW-1023", slot_start: slot4, full_name: "Test Caller", mobile: "07491950049" });
+assert.match(unconfirmed2, /isn't confirmed/);
+const lead = await tool("capture_landlord_lead", { full_name: "Test Caller", mobile: "07491950049", property_address: "1 Test Road" });
+assert.match(lead, /isn't confirmed/);
+const msg = await tool("take_message", { for_team: "lettings", caller_name: "Test Caller", mobile: "07491950049", message: "Call me" });
+assert.match(msg, /isn't confirmed/);
+console.log("✓ asks if the caller ID is the best number; nothing stored until the number is confirmed (emergencies excepted)");
 
 await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
