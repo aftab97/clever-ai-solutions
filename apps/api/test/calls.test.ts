@@ -91,6 +91,45 @@ assert.doesNotMatch(emergency.say, /alerted the on-call/);
 assert.match(emergency.say, /999/);
 console.log("✓ emergency that couldn't be escalated says so (and gives 999 / gas line)");
 
+// ---- demo businesses: honest greeting, demo-marked email/text, email only when actually sent
+const { lettingAgent } = await import("../src/verticals/letting-agent");
+assert.match(lettingAgent.firstMessage(business!), /demo AI receptionist set up for Hartwell/);
+assert.doesNotMatch(lettingAgent.firstMessage({ ...business!, slug: "real-agency", status: "active" }), /demo/i);
+
+const { viewingConfirmationEmail, viewingConfirmationText } = await import("../src/email-templates");
+const property = (await lettings.findProperty(business!.id, "HW-1023"))!;
+const mail = viewingConfirmationEmail({ business: { ...business!, name: "Smith & <Sons>" }, property, fullName: "Aftab Alam", when: "Friday 18 December at 10:00", demo: true });
+assert.match(mail.subject, /^\[DEMO\] Viewing confirmed: Flat 3, 12 Canonbury Road/);
+assert.match(mail.html, /DEMO ONLY/);
+assert.match(mail.html, /Smith &amp; &lt;Sons&gt;/, "agency name is HTML-escaped");
+assert.match(mail.html, /Dear Aftab/);
+assert.match(mail.html, /£1,950 pcm/);
+assert.match(mail.html, /holding deposit is £450/);
+assert.match(mail.text, /^DEMO ONLY\. This booking was made with an AI receptionist demo/);
+assert.match(mail.html, /nothing to change or cancel/);
+assert.match(viewingConfirmationText("Hartwell", "Flat 3", "Friday", true), /^DEMO ONLY, no viewing has been arranged/);
+assert.doesNotMatch(viewingConfirmationText("Hartwell", "Flat 3", "Friday", false), /DEMO/);
+
+const { buildMime } = await import("../src/email");
+const mime = buildMime({ to: "a@b.co", subject: "[DEMO] Viewing confirmed – £1,950", html: "<p>x</p>", text: "x" }, { name: "Hartwell (demo)", address: "bookings@cleveraisolutions.co.uk" });
+assert.match(mime, /^From: Hartwell \(demo\) <bookings@cleveraisolutions\.co\.uk>\r\n/);
+assert.match(mime, /Subject: =\?UTF-8\?B\?/, "non-ASCII subject is encoded");
+assert.match(mime, /multipart\/alternative/);
+
+const slot3 = avail.slots?.[2]?.slot_start ?? slot;
+const demoBooking = await tool("book_viewing", {
+  property_ref: "HW-1023", slot_start: slot3, full_name: "Test Caller", mobile: "07700900123",
+  email: "test.caller@example.com", email_confirmed: true,
+});
+assert.equal(demoBooking.email_sent, false, "email isn't set up in tests");
+assert.doesNotMatch(demoBooking.say, /email|text/i);
+const emailRow = await db()`select channel, status, error, to_number from notifications where business_id = ${business!.id} and channel = 'email' order by created_at desc limit 1`;
+assert.equal(emailRow[0]?.status, "failed");
+assert.match(emailRow[0]?.error ?? "", /EMAIL_SENDER_USER/);
+assert.equal(emailRow[0]?.to_number, "test.caller@example.com");
+console.log("✓ demo greeting, demo-marked email and text, email recorded and never claimed when not sent");
+
+await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
 await db()`delete from la_maintenance_tickets where tenant_name = 'Test Tenant'`;
 await closeDb();

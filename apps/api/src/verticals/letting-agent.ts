@@ -1,10 +1,15 @@
 // Letting agent vertical: prompt and tool handlers.
 import { insertLead, lettings } from "@cas/db";
 import {
-  addDays, londonHour, londonToUtc, londonToday, spokenLondon, weekdayOf,
+  addDays, isDemoBusiness, londonHour, londonToUtc, londonToday, spokenLondon, weekdayOf,
   type Business, type LettingSettings, type Property,
 } from "@cas/shared";
+import { config } from "../config";
+import { emailConfig } from "../email";
+import { viewingConfirmationEmail, viewingConfirmationText } from "../email-templates";
 import { notifier } from "../notifier";
+
+const isDemo = (b: Business) => isDemoBusiness(b, config.publicDemoSlug);
 import { describeHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
 import { bool, num, str, type ToolHandler, type VerticalModule } from "./types";
 
@@ -120,17 +125,27 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
     full_name: fullName, mobile, email, notes: str(a.notes) ?? null,
   });
   const when = spokenLondon(at);
-  const texted = await notifier.sms(business.id, mobile,
-    `${business.name}: your viewing of ${property.address} is booked for ${when}. Reply or call us if you need to change it.`);
+  const demo = isDemo(business);
+  const texted = await notifier.sms(business.id, mobile, viewingConfirmationText(business.name, property.address, when, demo));
+  // Confirmation emails go out for demo businesses (from our Workspace domain, marked as a demo).
+  let emailed = false;
+  if (demo && email) {
+    const message = viewingConfirmationEmail({ business, property, fullName, when, demo });
+    emailed = await notifier.email(business.id, {
+      to: email, ...message, fromName: `${business.name} (demo)`, replyTo: emailConfig().fromAddress || undefined,
+    });
+  }
   await notifier.sms(business.id, business.alert_mobile, `New viewing: ${fullName} (${mobile}) for ${property.ref} ${property.address}, ${when}.`);
+  const sent = texted && emailed ? "A text and an email confirmation are on their way." : texted ? "A text confirmation is on its way." : emailed ? "An email confirmation is on its way." : "";
   return {
     status: "booked",
     text_sent: texted,
+    email_sent: emailed,
     email_saved: !!email,
-    say: texted
-      ? `Booked for ${when} at ${property.address}. A text confirmation is on its way.`
+    say: sent
+      ? `Booked for ${when} at ${property.address}. ${sent}`
       : `Booked for ${when} at ${property.address}. The team has your details and will be in touch if anything changes.`,
-    note: "Use the say text. Never mention a text confirmation unless text_sent is true.",
+    note: "Use the say text. Never mention a text or email confirmation unless text_sent or email_sent is true.",
   };
 };
 
@@ -261,7 +276,9 @@ Summarise what happens next in one sentence, ask if there's anything else, then 
 export const lettingAgent: VerticalModule = {
   buildPrompt,
   firstMessage: (b) =>
-    `Hello, you're through to ${b.name}. I'm Ava, the agency's AI assistant, and this call may be recorded so we can help you properly. Are you calling about renting a property, an existing tenancy, or as a landlord?`,
+    isDemo(b)
+      ? `Hello, you've reached the demo AI receptionist set up for ${b.name}. I'm Ava, and this call may be recorded. Ask me anything you'd ask the agency: are you calling about renting a property, an existing tenancy, or as a landlord?`
+      : `Hello, you're through to ${b.name}. I'm Ava, the agency's AI assistant, and this call may be recorded so we can help you properly. Are you calling about renting a property, an existing tenancy, or as a landlord?`,
   handlers: {
     search_knowledge_base: searchKnowledgeBase,
     take_message: takeMessage,

@@ -4,6 +4,7 @@
 // "a text is on its way" (or "the on-call manager has been alerted") when it hasn't.
 import { insertNotification, numbersForBusiness } from "@cas/db";
 import { config } from "./config";
+import { type EmailMessage, sendEmail } from "./email";
 
 /** Normalise UK numbers ("07700 900123", "447700900123") to E.164 ("+447700900123"). */
 export function toE164(raw: string): string {
@@ -32,6 +33,37 @@ async function twilio(path: string, form: Record<string, string>): Promise<strin
   return body.sid ?? "";
 }
 
+// Does this Twilio number send texts? UK 020 numbers usually don't; mobiles do. Cached per number.
+const smsCapable = new Map<string, boolean>();
+
+async function canSendSms(twilioSid: string): Promise<boolean> {
+  const cached = smsCapable.get(twilioSid);
+  if (cached !== undefined) return cached;
+  const { accountSid, authToken } = config.twilio;
+  try {
+    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${accountSid}/IncomingPhoneNumbers/${twilioSid}.json`, {
+      headers: { authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString("base64")}` },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return false; // don't cache: may be a transient error
+    const ok = !!((await res.json()) as { capabilities?: { sms?: boolean } }).capabilities?.sms;
+    smsCapable.set(twilioSid, ok);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Texts come from TWILIO_FROM_NUMBER, else from the business's own Twilio number if it can send SMS. */
+async function smsFrom(businessId: string | null): Promise<string> {
+  if (config.twilio.fromNumber) return config.twilio.fromNumber;
+  if (!businessId || !config.twilio.accountSid) return "";
+  for (const n of await numbersForBusiness(businessId)) {
+    if (n.twilio_sid && (await canSendSms(n.twilio_sid))) return n.number;
+  }
+  return "";
+}
+
 /** Voice calls can come from any of our Twilio numbers: the configured sender, else the business's own line. */
 async function voiceFrom(businessId: string | null): Promise<string> {
   if (config.twilio.fromNumber) return config.twilio.fromNumber;
@@ -58,7 +90,7 @@ async function deliver(
     await insertNotification({
       business_id: businessId, channel, to_number: to, body, status: "failed", provider_id: null,
       error: channel === "sms"
-        ? "No TWILIO_FROM_NUMBER set (London 020 numbers can't send texts): not sent"
+        ? "No number that can send texts (TWILIO_FROM_NUMBER unset and the business's number has no SMS capability): not sent"
         : "No Twilio number to call from: not sent",
     });
     return false;
@@ -74,8 +106,19 @@ async function deliver(
 }
 
 export const notifier = {
-  sms(businessId: string | null, to: string | null | undefined, body: string) {
-    return deliver(businessId, "sms", to, body, config.twilio.fromNumber, (dest, from) => twilio("Messages.json", { To: dest, From: from, Body: body }));
+  async sms(businessId: string | null, to: string | null | undefined, body: string) {
+    if (config.notifier !== "twilio") return deliver(businessId, "sms", to, body, "", async () => "");
+    return deliver(businessId, "sms", to, body, await smsFrom(businessId), (dest, from) => twilio("Messages.json", { To: dest, From: from, Body: body }));
+  },
+
+  /** Email via Google Workspace (see email.ts). Recorded in notifications like texts and calls. */
+  async email(businessId: string | null, message: EmailMessage): Promise<boolean> {
+    const result = await sendEmail(message);
+    await insertNotification({
+      business_id: businessId, channel: "email", to_number: message.to, body: message.subject,
+      status: result.ok ? "sent" : "failed", provider_id: result.ok ? result.id : null, error: result.ok ? null : result.reason,
+    });
+    return result.ok;
   },
   /** Automated alert call that reads a message out (used for emergency escalation). */
   call(businessId: string | null, to: string | null | undefined, spoken: string) {

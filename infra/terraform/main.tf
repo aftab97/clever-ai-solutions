@@ -2,7 +2,10 @@
 # a runtime service account and Secret Manager secrets. Postgres + pgvector is Supabase (London region).
 
 locals {
-  services = ["run.googleapis.com", "artifactregistry.googleapis.com", "secretmanager.googleapis.com", "iam.googleapis.com", "cloudbuild.googleapis.com"]
+  services = [
+    "run.googleapis.com", "artifactregistry.googleapis.com", "secretmanager.googleapis.com", "iam.googleapis.com", "cloudbuild.googleapis.com",
+    "iamcredentials.googleapis.com", "gmail.googleapis.com", # booking emails via Google Workspace (keyless)
+  ]
 
   # Secret values are added by you, never through Terraform state:
   #   printf '%s' 'VALUE' | gcloud secrets versions add NAME --data-file=-
@@ -19,6 +22,7 @@ locals {
     "TWILIO_FROM_NUMBER",
     "TWILIO_BUNDLE_SID",
     "TWILIO_ADDRESS_SID",
+    "EMAIL_SENDER_USER", # Workspace mailbox the app sends as, e.g. aftab@cleveraisolutions.co.uk (see docs/email.md)
   ]
   # Mounted into the service: the required three plus whichever optional ones you've given a value
   # (Cloud Run refuses to start if a mounted secret has no version).
@@ -83,6 +87,14 @@ resource "google_secret_manager_secret" "secret" {
     }
   }
   depends_on = [google_project_service.apis]
+}
+
+# Keyless Gmail: the service signs its own token requests (IAM Credentials signJwt), so no key file exists.
+# Workspace domain-wide delegation (scope gmail.send) for this account's client ID is the other half: see docs/email.md.
+resource "google_service_account_iam_member" "api_signs_for_itself" {
+  service_account_id = google_service_account.api.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.api.email}"
 }
 
 resource "google_secret_manager_secret_iam_member" "api_access" {
@@ -172,6 +184,14 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "RENDERER_URL"
         value = local.renderer_url
+      }
+      env {
+        name  = "EMAIL_FROM"
+        value = var.email_from
+      }
+      env {
+        name  = "EMAIL_FROM_NAME"
+        value = "Clever AI Solutions"
       }
       env {
         name  = "OPS_PUBLIC"

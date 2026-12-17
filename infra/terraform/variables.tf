@@ -87,3 +87,9 @@ variable "deploy_id" {
   type        = string
   default     = "manual"
 }
+
+variable "email_from" {
+  description = "From address for booking confirmation emails: an alias of the EMAIL_SENDER_USER mailbox."
+  type        = string
+  default     = "bookings@cleveraisolutions.co.uk"
+}

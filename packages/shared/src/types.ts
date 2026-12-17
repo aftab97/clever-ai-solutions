@@ -175,7 +175,8 @@ export interface Message {
 export interface NotificationRecord {
   id: string;
   business_id: string | null;
-  channel: "sms" | "voice";
+  channel: "sms" | "voice" | "email";
+  /** Phone number, or email address for channel "email". */
   to_number: string;
   body: string;
   status: "logged" | "sent" | "failed";
@@ -258,4 +259,12 @@ export interface MaintenanceTicket {
   escalated_at: string | null;
   status: string;
   created_at: string;
+}
+
+/**
+ * Demo businesses: prospects trying a demo line, and the fictional public demo agency.
+ * Their callers hear, and their texts and emails say, that it's a demo and nothing was really booked.
+ */
+export function isDemoBusiness(b: Pick<Business, "status" | "slug">, publicDemoSlug: string): boolean {
+  return b.status === "demo" || b.slug === publicDemoSlug;
 }

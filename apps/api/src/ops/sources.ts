@@ -213,6 +213,8 @@ export async function status() {
       twilioBundle: !!process.env.TWILIO_BUNDLE_SID,
       twilioAddress: !!process.env.TWILIO_ADDRESS_SID,
       notifier: config.notifier,
+      emailSender: !!process.env.EMAIL_SENDER_USER,
+      emailFrom: process.env.EMAIL_FROM ?? null,
     },
     ops: { public: config.opsPublic, redacted: config.opsRedact },
     database,
