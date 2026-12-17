@@ -107,3 +107,10 @@ export async function listDraftIds(businessId: string): Promise<string[]> {
   const rows = await db()<{ id: string }[]>`select id from kb_documents where business_id = ${businessId} and status = 'draft' order by created_at`;
   return rows.map((r) => r.id);
 }
+
+/** Another document of this business with exactly the same text (sites often serve one page under several URLs). */
+export async function getDocumentByContent(businessId: string, content: string): Promise<{ id: string; source_url: string | null } | null> {
+  const rows = await db()<{ id: string; source_url: string | null }[]>`
+    select id, source_url from kb_documents where business_id = ${businessId} and md5(content) = md5(${content}) limit 1`;
+  return rows[0] ?? null;
+}

@@ -97,5 +97,5 @@ variable "email_from" {
 variable "extraction" {
   description = "Default model for website extraction (Settings → Models in the admin console overrides it)"
   type        = object({ provider = string, model = string })
-  default     = { provider = "openai", model = "gpt-5-nano" }
+  default     = { provider = "openai", model = "gpt-6-luna" }
 }

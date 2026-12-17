@@ -27,3 +27,9 @@ const ranked = rankUrls([
 assert.deepEqual(ranked.slice(0, 3), ["https://x.co.uk", "https://x.co.uk/property/12345/flat-2", "https://x.co.uk/properties.aspx?mode=0"]);
 assert.deepEqual(ranked.slice(-2), ["https://x.co.uk/careers.htm", "https://x.co.uk/useful-links.htm"]);
 console.log("✓ crawl order: start page, listing pages, key info; careers and link pages last");
+
+import { hasPropertySignals } from "../src/web";
+assert.equal(hasPropertySignals("Flat 2, Lower Ormond Street. £1,150 pcm. Bedrooms: 2. Bathrooms: 1"), true);
+assert.equal(hasPropertySignals("2 bedroom apartment, £950 pcm"), true);
+assert.equal(hasPropertySignals("Our property management service starts at 10%"), false);
+console.log("✓ property details recognised in either 'Bedrooms: 2' or '2 bedroom' form");

@@ -173,7 +173,7 @@ const LISTING_URL = /(to-?let|to-?rent|lettings?|rentals?|propert(y|ies)|listing
 const NOT_LISTING = /(management|maintenance|services?|landlords?|valuation|guide|development|inventory|relocation|furniture|insurance)/i;
 const isListingPath = (path: string) => LISTING_URL.test(path) && !NOT_LISTING.test(path);
 const PRICE = /£\s?\d[\d,]{2,}/;
-const BEDS = /\b(\d+\s*(bed|bedroom|br)s?|studio)\b/i;
+const BEDS = /\b(\d+\s*(bed|bedroom|br)s?|studio|bed(room)?s?\s*[:\-]?\s*\d+)\b/i;
 
 export const looksLikeListingUrl = (url: string) => {
   const u = new URL(url);

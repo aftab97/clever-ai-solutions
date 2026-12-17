@@ -12,7 +12,7 @@
 // (set in infra/terraform). At larger scale, move step execution to Cloud Tasks; the data model stays.
 import {
   addStep, createDocument, createRun, deleteDocument, failedSteps, finaliseRun, finishStep, getBusiness, getDocument,
-  getDocumentBySourceUrl, getRun, getStep, lastCrawlUrl, setRunStatus, startStep, stepsForTarget, updateDocument,
+  getDocumentByContent, getDocumentBySourceUrl, getRun, getStep, lastCrawlUrl, setRunStatus, startStep, stepsForTarget, updateDocument,
   upsertExtracted,
 } from "@cas/db";
 import { classifyError, PipelineError } from "./errors";
@@ -161,6 +161,8 @@ async function fetchAndMap(runId: string, businessId: string, url: string, isRef
         },
       };
     }
+    const duplicate = await getDocumentByContent(businessId, page.text);
+    if (duplicate) return { status: "skipped" as const, output: { reason: `Same content as ${duplicate.source_url ?? "another page"}`, duplicateOf: duplicate.source_url, ...how } };
     const doc = await createDocument({ businessId, title: page.title, content: page.text, source: "crawl", sourceUrl: url, status: "draft" });
     return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length, ...how } };
   });

@@ -4,7 +4,7 @@
 import { generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 import { CORE_CHECKLIST, VERTICALS, type ChecklistItem, type VerticalId } from "@cas/shared";
-import { extractionModel } from "./llm";
+import { extractionModel, extractionProviderOptions } from "./llm";
 
 const MAX_PAGE_CHARS = 30000; // ~7,500 tokens per call: page text plus any JSON the page loaded (browser fallback)
 
@@ -102,6 +102,7 @@ export async function extractFromPage(params: {
       checklistGuide(items),
     ].join("\n"),
     prompt: `URL: ${params.url}\nTitle: ${params.title}\n\nPage content (markdown):\n${params.text.slice(0, MAX_PAGE_CHARS)}`,
+    providerOptions: cfg.provider === "test" ? undefined : extractionProviderOptions(cfg),
     maxRetries: 3, // exponential backoff on 429 / 5xx, built into the AI SDK
     abortSignal: AbortSignal.timeout(90_000),
   });
