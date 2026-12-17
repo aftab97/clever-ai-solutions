@@ -97,6 +97,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           mobile_confirmed: { type: "boolean", description: "True only after you read the number back and the caller confirmed it's the best number to contact them on" },
           email: { type: "string", description: "Exactly as the caller confirmed it after you spelled it back" },
           email_confirmed: { type: "boolean", description: "True only if you spelled the email back letter by letter and the caller said it's right" },
+          email_declined: { type: "boolean", description: "True if you asked for an email and the caller didn't want to give one" },
           notes: { type: "string", description: "Move date, pets, who is moving in, anything the negotiator should know" },
         },
         required: ["property_ref", "slot_start", "full_name", "mobile", "mobile_confirmed"],

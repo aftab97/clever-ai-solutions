@@ -2,7 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Home, Plus, Wrench } from "lucide-react";
 import { useState } from "react";
-import type { Business, MaintenanceTicket, Property, PropertyInput, Viewing } from "@cas/shared/browser";
+import { londonToUtc, type Business, type MaintenanceTicket, type Property, type PropertyInput, type Viewing } from "@cas/shared/browser";
 import {
   Alert, Badge, Button, EmptyState, FormField, Input, LinkButton, Modal, ModalContent, ModalFooter, Select, Table, TableSkeleton, TBody, TD,
   THead, TR,
@@ -116,26 +116,99 @@ function PropertyModal({ business, value, onClose }: { business: Business; value
   );
 }
 
+const VIEWING_STATUS: Record<string, { label: string; tone: "blue" | "gray" | "green" | "red" }> = {
+  booked: { label: "Booked", tone: "blue" },
+  completed: { label: "Done", tone: "green" },
+  cancelled: { label: "Cancelled", tone: "gray" },
+  no_show: { label: "No-show", tone: "red" },
+};
+
+/** "2026-12-18T10:00:00Z" → { date: "2026-12-18", time: "10:00" } in London time. */
+function londonParts(iso: string): { date: string; time: string } {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date(iso)).map((x) => [x.type, x.value]),
+  );
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
 export function ViewingsTab({ business }: { business: Business }) {
   const q = useQuery({ queryKey: ["viewings", business.id], queryFn: () => api<Viewing[]>(`/businesses/${business.id}/lettings/viewings`) });
+  const [editing, setEditing] = useState<Viewing | null>(null);
   const rows = q.data ?? [];
   if (q.isLoading) return <TableSkeleton />;
   if (!rows.length) return <EmptyState icon={<CalendarDays className="h-12 w-12" />} title="No viewings yet" description="Viewings booked by the agent appear here." />;
   return (
-    <Table>
-      <THead columns={["When", "Property", "Applicant", "Notes", "Booked"]} />
-      <TBody>
-        {rows.map((v) => (
-          <TR key={v.id}>
-            <TD className="whitespace-nowrap text-gray-900 font-medium">{formatDate(v.slot_start)}</TD>
-            <TD><div className="flex flex-col"><span className="text-gray-900">{v.property_address}</span><span className="text-xs">{v.property_ref}</span></div></TD>
-            <TD><div className="flex flex-col"><span className="text-gray-900">{v.full_name}</span><span className="text-xs font-mono">{v.mobile}</span>{v.email && <span className="text-xs">{v.email}</span>}</div></TD>
-            <TD className="max-w-xs">{v.notes ?? "—"}</TD>
-            <TD>{formatDate(v.created_at)}</TD>
-          </TR>
-        ))}
-      </TBody>
-    </Table>
+    <>
+      <Table>
+        <THead columns={["When", "Property", "Applicant", "Status", "Notes", "Booked", { label: "", align: "right" }]} />
+        <TBody>
+          {rows.map((v) => {
+            const st = VIEWING_STATUS[v.status] ?? { label: v.status, tone: "gray" as const };
+            return (
+              <TR key={v.id}>
+                <TD className={`whitespace-nowrap font-medium ${v.status === "cancelled" ? "text-gray-400 line-through" : "text-gray-900"}`}>{formatDate(v.slot_start)}</TD>
+                <TD><div className="flex flex-col"><span className="text-gray-900">{v.property_address}</span><span className="text-xs">{v.property_ref}</span></div></TD>
+                <TD><div className="flex flex-col"><span className="text-gray-900">{v.full_name}</span><span className="text-xs font-mono">{v.mobile}</span>{v.email && <span className="text-xs">{v.email}</span>}</div></TD>
+                <TD><Badge tone={st.tone}>{st.label}</Badge></TD>
+                <TD className="max-w-xs">{v.notes ?? "—"}</TD>
+                <TD>{formatDate(v.created_at)}</TD>
+                <TD right><LinkButton onClick={() => setEditing(v)}>Edit</LinkButton></TD>
+              </TR>
+            );
+          })}
+        </TBody>
+      </Table>
+      <ViewingModal business={business} viewing={editing} onClose={() => setEditing(null)} />
+    </>
+  );
+}
+
+function ViewingModal({ business, viewing, onClose }: { business: Business; viewing: Viewing | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ date: "", time: "", full_name: "", mobile: "", email: "", notes: "", status: "booked" });
+  const [last, setLast] = useState<Viewing | null>(null);
+  if (viewing !== last) {
+    setLast(viewing);
+    if (viewing) {
+      const { date, time } = londonParts(viewing.slot_start);
+      setForm({ date, time, full_name: viewing.full_name, mobile: viewing.mobile, email: viewing.email ?? "", notes: viewing.notes ?? "", status: viewing.status });
+    }
+  }
+  const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const save = useMutation({
+    mutationFn: () => api(`/businesses/${business.id}/lettings/viewings/${viewing!.id}`, {
+      method: "PATCH",
+      body: {
+        slot_start: londonToUtc(form.date, form.time).toISOString(),
+        full_name: form.full_name, mobile: form.mobile, email: form.email, notes: form.notes, status: form.status,
+      },
+    }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["viewings", business.id] }); onClose(); },
+  });
+  return (
+    <Modal open={!!viewing} onClose={onClose} title={`Edit viewing${viewing?.property_ref ? `: ${viewing.property_ref}` : ""}`} size="lg">
+      <form onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <ModalContent>
+          {save.error && <Alert tone="red">{(save.error as Error).message}</Alert>}
+          <p className="text-sm text-gray-600 mb-4">{viewing?.property_address}. Changes here don't message the applicant: let them know if you move the time.</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Date" htmlFor="v-date" required><Input id="v-date" type="date" value={form.date} onChange={(e) => set("date", e.target.value)} required /></FormField>
+            <FormField label="Time (UK)" htmlFor="v-time" required><Input id="v-time" type="time" step={900} value={form.time} onChange={(e) => set("time", e.target.value)} required /></FormField>
+            <FormField label="Name" htmlFor="v-name" required><Input id="v-name" value={form.full_name} onChange={(e) => set("full_name", e.target.value)} required /></FormField>
+            <FormField label="Mobile" htmlFor="v-mobile" required><Input id="v-mobile" value={form.mobile} onChange={(e) => set("mobile", e.target.value)} required /></FormField>
+            <FormField label="Email" htmlFor="v-email"><Input id="v-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} /></FormField>
+            <FormField label="Status" htmlFor="v-status">
+              <Select id="v-status" value={form.status} onChange={(e) => set("status", e.target.value)}>
+                <option value="booked">Booked</option><option value="completed">Done</option><option value="cancelled">Cancelled (frees the slot)</option><option value="no_show">No-show</option>
+              </Select>
+            </FormField>
+          </div>
+          <FormField label="Notes" htmlFor="v-notes"><Input id="v-notes" value={form.notes} onChange={(e) => set("notes", e.target.value)} /></FormField>
+        </ModalContent>
+        <ModalFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" isLoading={save.isPending}>Save viewing</Button></ModalFooter>
+      </form>
+    </Modal>
   );
 }
 

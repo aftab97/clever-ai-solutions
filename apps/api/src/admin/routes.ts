@@ -50,7 +50,7 @@ async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
       detail = complete ? "Set on the profile" : "Missing from the profile";
     } else if (item.kind === "setting") {
       const v = b.settings[item.target ?? item.key];
-      complete = !!v && (typeof v !== "object" || Object.keys(v as object).length > 0);
+      complete = !!v && (typeof v !== "object" || Object.values(v as object).some((x) => (Array.isArray(x) ? x.length > 0 : !!x)));
       detail = complete ? "Configured" : "Not configured";
       if (!complete && demo && item.target === "viewing_schedule") detail = "Not set: demo uses Mon–Fri, 9am–5pm";
     } else if (item.kind === "structured") {
@@ -340,5 +340,22 @@ export async function adminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
   app.get<{ Params: Params }>("/businesses/:id/lettings/viewings", async (req) => lettings.listViewings(req.params.id));
+
+  app.patch<{ Params: Params & { viewingId: string }; Body: lettings.ViewingPatch }>("/businesses/:id/lettings/viewings/:viewingId", async (req) => {
+    const b = req.body ?? {};
+    const VIEWING_STATUSES = ["booked", "cancelled", "completed", "no_show"];
+    if (b.status && !VIEWING_STATUSES.includes(b.status)) throw new HttpError(400, `status must be one of ${VIEWING_STATUSES.join(", ")}`);
+    if (b.slot_start && Number.isNaN(Date.parse(b.slot_start))) throw new HttpError(400, "slot_start must be a date and time");
+    if (b.full_name !== undefined && !String(b.full_name).trim()) throw new HttpError(400, "Name can't be empty");
+    if (b.mobile !== undefined && !String(b.mobile).trim()) throw new HttpError(400, "Mobile can't be empty");
+    const updated = await lettings.updateViewing(req.params.id, req.params.viewingId, {
+      ...b,
+      ...(b.slot_start ? { slot_start: new Date(b.slot_start).toISOString() } : {}),
+      ...(b.email !== undefined ? { email: b.email?.trim() || null } : {}),
+      ...(b.notes !== undefined ? { notes: b.notes?.trim() || null } : {}),
+    });
+    if (!updated) throw new HttpError(404, "Viewing not found");
+    return updated;
+  });
   app.get<{ Params: Params }>("/businesses/:id/lettings/tickets", async (req) => lettings.listTickets(req.params.id));
 }

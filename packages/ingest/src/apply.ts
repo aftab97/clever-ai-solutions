@@ -57,6 +57,17 @@ async function applyProfile(businessId: string, data: Record<string, unknown>): 
   return `profile: ${Object.keys(patch).join(", ")}`;
 }
 
+/** An existing listing with the same address, allowing for wording differences (postcode added, "Rd"/"Road"). */
+async function sameProperty(businessId: string, address: string) {
+  // Compare both ways: one address must fit entirely inside the other, and the other mostly (postcode, town added).
+  // House and flat numbers must agree, so "Flat 2" and "Flat 3" in one building stay separate.
+  for (const m of await lettings.matchProperties(businessId, address)) {
+    const back = lettings.addressScore(m.property.address, { address, area: "", postcode: null });
+    if (Math.max(m.score, back) === 1 && Math.min(m.score, back) >= 0.7) return m.property;
+  }
+  return null;
+}
+
 async function applyListing(businessId: string, d: Record<string, unknown>, sourceUrl: string | null): Promise<string> {
   const address = String(d.address ?? "").trim();
   const bedrooms = Number(d.bedrooms);
@@ -64,10 +75,12 @@ async function applyListing(businessId: string, d: Record<string, unknown>, sour
   if (!address) throw new Error("Listing has no address");
   if (!Number.isFinite(bedrooms) || !Number.isFinite(rent) || rent <= 0) throw new Error("Listing needs bedrooms and a monthly rent");
 
-  const existing = await lettings.findByAddress(businessId, address);
+  // The same flat often appears on the listings page and on its own page, worded slightly differently
+  // ("Spectrum, Block 1, Blackfriars Road, Salford" vs "…, Salford, M3 7BJ"): update it rather than add a twin.
+  const existing = (await lettings.findByAddress(businessId, address)) ?? (await sameProperty(businessId, address));
   const ref =
-    (typeof d.ref === "string" && d.ref.trim()) ||
     existing?.ref ||
+    (typeof d.ref === "string" && d.ref.trim()) ||
     `WEB-${createHash("sha1").update(address.toLowerCase()).digest("hex").slice(0, 6).toUpperCase()}`;
 
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);

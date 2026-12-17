@@ -11,6 +11,74 @@ import { numberPurpose } from "../../lib/status";
 import { ModelPicker } from "../SettingsPage";
 import { RunSlideout } from "./PipelineTab";
 
+type ViewingSchedule = Partial<Record<WeekdayKey, string[]>>;
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** Slot start times from first to last start, every `every` minutes. */
+function slots(first: string, last: string, every: number): string[] {
+  const out: string[] = [];
+  for (let m = toMin(first); m <= toMin(last) && out.length < 48; m += every) out.push(toTime(m));
+  return out;
+}
+
+function ViewingTimes({ schedule, capacity, demo, onChange }: {
+  schedule: ViewingSchedule; capacity: number; demo: boolean;
+  onChange: (schedule: ViewingSchedule, capacity: number) => void;
+}) {
+  const firstDay = Object.values(schedule).find((t) => t && t.length > 1);
+  const [every, setEvery] = useState(firstDay ? toMin(firstDay[1]!) - toMin(firstDay[0]!) : 60);
+  const empty = !Object.values(schedule).some((t) => t?.length);
+  const setDay = (day: WeekdayKey, first: string | null, last?: string) =>
+    onChange({ ...schedule, [day]: first ? slots(first, last ?? first, every) : [] }, capacity);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-gray-500">
+        When the agent can book viewings: the first and last start time each day.
+        {empty && (demo ? " None set, so this demo offers Monday to Friday, 9am to 5pm." : " None set, so the agent can't book viewings.")}
+      </p>
+      {DAYS.map((d) => {
+        const t = schedule[d.key] ?? [];
+        const on = t.length > 0;
+        return (
+          <div key={d.key} className="flex items-center gap-2">
+            <span className="w-12 text-sm text-gray-600">{d.label}</span>
+            <div className="w-36"><Input aria-label={`${d.label} first viewing`} type="time" value={t[0] ?? ""} disabled={!on}
+              onChange={(e) => setDay(d.key, e.target.value, t[t.length - 1] ?? e.target.value)} /></div>
+            <div className="w-36"><Input aria-label={`${d.label} last viewing`} type="time" value={t[t.length - 1] ?? ""} disabled={!on}
+              onChange={(e) => setDay(d.key, t[0] ?? e.target.value, e.target.value)} /></div>
+            <label className="flex items-center gap-1.5 ml-2 text-sm text-gray-500">
+              <input type="checkbox" className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500" checked={!on}
+                onChange={(e) => setDay(d.key, e.target.checked ? null : "09:00", "16:00")} />
+              No viewings
+            </label>
+          </div>
+        );
+      })}
+      <div className="flex flex-wrap gap-4 pt-1">
+        <div className="w-48">
+          <FormField label="A viewing every" htmlFor="v-every">
+            <Select id="v-every" value={String(every)} onChange={(e) => {
+              const n = Number(e.target.value);
+              setEvery(n);
+              const next: ViewingSchedule = {};
+              for (const d of DAYS) { const t = schedule[d.key] ?? []; next[d.key] = t.length ? slots(t[0]!, t[t.length - 1]!, n) : []; }
+              onChange(next, capacity);
+            }}>
+              <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">hour</option>
+            </Select>
+          </FormField>
+        </div>
+        <div className="w-48">
+          <FormField label="Viewings per slot" htmlFor="v-cap" hint="Per property">
+            <Input id="v-cap" type="number" min={1} max={10} value={capacity} onChange={(e) => onChange(schedule, Math.max(1, Number(e.target.value) || 1))} />
+          </FormField>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const DAYS: { key: WeekdayKey; label: string }[] = [
   { key: "mon", label: "Mon" }, { key: "tue", label: "Tue" }, { key: "wed", label: "Wed" }, { key: "thu", label: "Thu" },
   { key: "fri", label: "Fri" }, { key: "sat", label: "Sat" }, { key: "sun", label: "Sun" },
@@ -98,6 +166,19 @@ export function OverviewTab({ business, vertical }: { business: Business; vertic
               </div>
             </div>
           </CardContent>
+          {business.vertical === "letting_agent" && (
+            <>
+              <CardHeader title="Viewing times" subtitle="Slots the agent offers callers" className="border-t" />
+              <CardContent>
+                <ViewingTimes
+                  schedule={(form.settings.viewing_schedule as ViewingSchedule | undefined) ?? {}}
+                  capacity={Number(form.settings.viewing_capacity ?? 2)}
+                  demo={business.status === "demo"}
+                  onChange={(schedule, capacity) => set("settings", { ...form.settings, viewing_schedule: schedule, viewing_capacity: capacity })}
+                />
+              </CardContent>
+            </>
+          )}
           <CardHeader title="Alerts" subtitle="Where the agent sends leads, messages and emergencies" className="border-t" />
           <CardContent className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <FormField label="On-call mobile" htmlFor="oncall" hint="Emergencies: text + call"><Input id="oncall" value={form.on_call_mobile ?? ""} onChange={(e) => set("on_call_mobile", e.target.value || null)} /></FormField>

@@ -73,7 +73,8 @@ const getPropertyDetails: ToolHandler = async ({ business }, a) => {
 async function openSlots(business: Business, property: Property, fromDate: string, days = 10) {
   const s = settingsOf(business);
   // Demo agencies without a schedule offer weekday office-hours viewings so the demo can book.
-  const schedule = s.viewing_schedule && Object.keys(s.viewing_schedule).length ? s.viewing_schedule : isDemo(business) ? DEMO_VIEWING_SCHEDULE : {};
+  const hasSchedule = Object.values(s.viewing_schedule ?? {}).some((t) => t?.length);
+  const schedule = hasSchedule ? s.viewing_schedule! : isDemo(business) ? DEMO_VIEWING_SCHEDULE : {};
   const capacity = s.viewing_capacity ?? 2;
   const now = new Date();
   const start = londonToUtc(fromDate, "00:00");
@@ -114,6 +115,9 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
   const mobile = str(a.mobile);
   if (!property || !slotStart || !fullName || !mobile) return "Missing property, slot, name or mobile. Ask for what's missing.";
   if (bool(a.mobile_confirmed) !== true) return UNCONFIRMED_MOBILE;
+  if (!str(a.email) && bool(a.email_declined) !== true) {
+    return "Ask for an email address for the booking confirmation, spell it back and confirm it. If they'd rather not give one, call again with email_declined true.";
+  }
   const at = new Date(slotStart);
   if (Number.isNaN(at.getTime())) return "That slot time isn't valid. Check availability again.";
 
@@ -240,6 +244,9 @@ ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 - Never make up a phone number, email or name. Only use what the caller said and confirmed.
 - If you didn't catch something, ask again. Never guess names, numbers or addresses.
 
+## When you don't know something
+Before saying you don't have information (services, packages, products, fees, policies, anything about the agency), call search_knowledge_base with the caller's words. Only say you don't know if it returns nothing relevant, then offer to take a message.
+
 ## Who is calling
 Work out whether the caller is an applicant (wants to rent), a tenant (lives in one of our properties), a landlord, or someone else.
 
@@ -247,7 +254,7 @@ Work out whether the caller is an applicant (wants to rent), a tenant (lives in 
 - Use search_properties to find matches; use get_property_details for specifics. Only state facts the tools return.
 - If a property isn't on our books: say "That one isn't on our books, so it may be listed with another agent", never comment on other agents' listings, and offer similar properties we have. If nothing fits, register them with take_message for "lettings".
 - If a property is let agreed or unavailable, say so and offer up to two similar ones.
-- Viewings: check_viewing_availability, offer two slots, collect full name, mobile and email, then book_viewing. Confirm date, time and address back.
+- Viewings: check_viewing_availability, offer two slots, then collect the full name (ask them to spell the surname if you're not sure of it), the contact number (see above) and an email address for the confirmation, then book_viewing. Confirm date, time and address back.
 - Emails: always spell the email back letter by letter ("a-f-t-a-b, dot, w-o-r-k, at gmail dot com") and ask "Is that right?" before booking. Set email_confirmed to true only if they say yes. If it's still unclear after one retry, book without the email and say the team will confirm by phone.
 - After booking, say exactly the say text from book_viewing. Never promise a text message unless the tool says one was sent.
 - Rules (Renters' Rights Act 2025, Tenant Fees Act 2019):

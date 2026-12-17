@@ -145,6 +145,20 @@ const msg = await tool("take_message", { for_team: "lettings", caller_name: "Tes
 assert.match(msg, /isn't confirmed/);
 console.log("✓ asks if the caller ID is the best number; nothing stored until the number is confirmed (emergencies excepted)");
 
+const noEmail = await tool("book_viewing", { property_ref: "HW-1023", slot_start: slot4, full_name: "Test Caller", mobile: "07491950049", mobile_confirmed: true });
+assert.match(noEmail, /Ask for an email address/);
+const declined = await tool("book_viewing", { property_ref: "HW-1023", slot_start: slot4, full_name: "Test Caller", mobile: "07491950049", mobile_confirmed: true, email_declined: true });
+assert.equal(declined.status, "booked", JSON.stringify(declined));
+assert.match(lettingAgent.buildPrompt(business!, new Date(), {}), /Before saying you don't have information/);
+// Editing a viewing: cancelling frees the slot for the next caller
+const booked = (await db()`select id, slot_start from la_viewings where full_name = 'Test Caller' and status = 'booked' order by created_at desc limit 1`)[0]!;
+const cancelled = await lettings.updateViewing(business!.id, booked.id as string, { status: "cancelled", notes: "Caller rang to cancel" });
+assert.equal(cancelled?.status, "cancelled");
+assert.equal(cancelled?.notes, "Caller rang to cancel");
+assert.equal(await lettings.updateViewing("00000000-0000-0000-0000-000000000000", booked.id as string, { status: "booked" }), null, "can't edit another business's viewing");
+console.log("✓ viewings can be edited (status, notes); only within their own business");
+console.log("✓ viewings: the agent must ask for an email (or record that the caller declined); searches before saying it doesn't know");
+
 // Demo defaults: no viewing schedule → weekday 9–5 slots; no opening hours → never "closed"
 const bare = { ...business!, slug: "bare-demo", status: "demo" as const, settings: {}, office_hours: {} };
 const bareSlots = await runTool(bare as never, "check_viewing_availability", { property_ref: "HW-1023" }, null, null, log);

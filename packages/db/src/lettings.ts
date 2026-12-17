@@ -150,6 +150,23 @@ export async function insertViewing(v: Omit<Viewing, "id" | "created_at" | "stat
   return rows[0]!;
 }
 
+export type ViewingPatch = Partial<Pick<Viewing, "slot_start" | "full_name" | "mobile" | "email" | "notes" | "status">>;
+
+export async function updateViewing(businessId: string, id: string, patch: ViewingPatch): Promise<Viewing | null> {
+  const sql = db();
+  const rows = await sql<Viewing[]>`
+    update la_viewings set
+      slot_start = coalesce(${patch.slot_start ?? null}::timestamptz, slot_start),
+      full_name = coalesce(${patch.full_name ?? null}, full_name),
+      mobile = coalesce(${patch.mobile ?? null}, mobile),
+      email = ${patch.email === undefined ? sql`email` : patch.email},
+      notes = ${patch.notes === undefined ? sql`notes` : patch.notes},
+      status = coalesce(${patch.status ?? null}, status)
+    where id = ${id} and business_id = ${businessId}
+    returning *`;
+  return rows[0] ?? null;
+}
+
 export async function listViewings(businessId: string, limit = 100): Promise<Viewing[]> {
   return db()<Viewing[]>`
     select v.*, p.ref as property_ref, p.address as property_address
