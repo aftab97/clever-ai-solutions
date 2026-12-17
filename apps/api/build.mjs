@@ -13,5 +13,7 @@ await build({
   banner: {
     js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
   },
+  // The headless browser is installed separately in the runtime image (see Dockerfile), not bundled.
+  external: ["playwright", "playwright-core", "chromium-bidi"],
   logLevel: "info",
 });

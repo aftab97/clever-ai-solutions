@@ -15,7 +15,13 @@ RUN pnpm --filter @cas/admin build && pnpm --filter @cas/api build
 
 FROM node:22-slim
 WORKDIR /app
-ENV NODE_ENV=production PORT=8080 ADMIN_DIST=/app/admin
+ENV NODE_ENV=production PORT=8080 ADMIN_DIST=/app/admin PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+# Headless Chromium for the crawler's browser fallback. Only the cas-renderer service (RENDERER_MODE=true,
+# same image) starts it; the API service never launches a browser. Keep the version in step with packages/ingest.
+RUN npm init -y >/dev/null \
+ && npm install --no-audit --no-fund --omit=dev playwright@1.66.0 \
+ && npx playwright install --with-deps --only-shell chromium \
+ && rm -rf /root/.npm /var/lib/apt/lists/* /tmp/*
 COPY --from=build /app/apps/api/dist ./dist
 COPY --from=build /app/apps/admin/dist ./admin
 USER node

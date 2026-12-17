@@ -186,8 +186,15 @@ export function RunSlideout({ runId, onClose }: { runId: string | null; onClose:
 function StepSummary({ step }: { step: PipelineStep }) {
   const o = step.output as Record<string, unknown>;
   let text: string | null = null;
-  if (step.stage === "discover" && o.pages != null) text = `Found ${o.pages} pages${o.fromSitemap ? ` (${o.fromSitemap} from sitemap)` : ""}${o.blockedByRobots ? `, ${o.blockedByRobots} blocked by robots.txt` : ""}`;
+  if (step.stage === "discover" && o.pages != null) text = `Found ${o.pages} pages${o.fromSitemap ? ` (${o.fromSitemap} from sitemap)` : ""}${o.blockedByRobots ? `, ${o.blockedByRobots} blocked by robots.txt` : ""}${o.startPageVia === "browser" ? ". Start page needed the browser" : ""}`;
   if (step.stage === "fetch" && o.action) text = `${o.title ?? ""}: ${o.action}`;
+  if (step.stage === "fetch" && o.fetchedWith === "browser") {
+    const data = Number(o.dataResponses ?? 0);
+    const secs = o.renderMs ? ` in ${(Number(o.renderMs) / 1000).toFixed(1)}s` : "";
+    text = `${text ? `${text}. ` : ""}Rendered in the browser${secs}${data ? `, ${data} data response${data === 1 ? "" : "s"} captured` : ""}${o.browserReason ? ` (${o.browserReason})` : ""}`;
+  } else if (step.stage === "fetch" && o.note) {
+    text = `${text ? `${text}. ` : ""}${o.note}`;
+  }
   if (step.stage === "extract") {
     if (o.reason) text = String(o.reason);
     else if (o.extracted) {

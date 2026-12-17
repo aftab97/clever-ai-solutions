@@ -104,7 +104,7 @@ export function OverviewTab({ business, vertical }: { business: Business; vertic
             <FormField label="Alerts mobile" htmlFor="alertm" hint="Leads and messages"><Input id="alertm" value={form.alert_mobile ?? ""} onChange={(e) => set("alert_mobile", e.target.value || null)} /></FormField>
             <FormField label="Alerts email" htmlFor="alerte"><Input id="alerte" value={form.alert_email ?? ""} onChange={(e) => set("alert_email", e.target.value || null)} /></FormField>
           </CardContent>
-          <CardHeader title="Status and voice model" className="border-t" />
+          <CardHeader title="Status, crawl and voice model" className="border-t" />
           <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <FormField label="Status" htmlFor="status">
               <Select id="status" value={form.status} onChange={(e) => set("status", e.target.value as Business["status"])}>
@@ -117,6 +117,18 @@ export function OverviewTab({ business, vertical }: { business: Business; vertic
                   onChange={(e) => set("demo_expires_at", e.target.value ? new Date(`${e.target.value}T23:59:00`).toISOString() : null)} />
               </FormField>
             )}
+            <FormField label="Website crawl" htmlFor="crawl-render"
+              hint="Auto: download pages, and open them in a headless browser only when listings or text are missing.">
+              <Select id="crawl-render" value={String(form.settings.crawl_render ?? "auto")}
+                onChange={(e) => {
+                  const { crawl_render: _drop, ...rest } = form.settings;
+                  set("settings", e.target.value === "auto" ? rest : { ...rest, crawl_render: e.target.value });
+                }}>
+                <option value="auto">Auto (recommended)</option>
+                <option value="always">Always use the browser</option>
+                <option value="never">Never use the browser (fastest)</option>
+              </Select>
+            </FormField>
             <div className="sm:col-span-2">
               <ModelPicker id="agent-override" label="Voice agent model" options={models.data?.options.agent ?? []} value={agentOverride}
                 allowInherit="Use the default from Settings" hint="Override the model for this business only, e.g. to compare models on real calls."

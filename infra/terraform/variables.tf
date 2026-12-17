@@ -57,3 +57,15 @@ variable "optional_secrets" {
   type        = list(string)
   default     = []
 }
+
+variable "ops_public" {
+  description = "Serve /api/ops diagnostics without a token. Turn off (false) once real callers use the service."
+  type        = bool
+  default     = true
+}
+
+variable "ops_redact" {
+  description = "Mask personal data (caller numbers, transcripts, tool arguments) in /api/ops output. Secrets are always masked."
+  type        = bool
+  default     = false
+}

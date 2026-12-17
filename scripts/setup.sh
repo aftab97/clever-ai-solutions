@@ -138,6 +138,10 @@ cmd_bootstrap() {
       || die "couldn't grant $role"
   done
   ok "deploy SA roles granted"
+  # The running service reads its own logs for /api/ops/logs
+  gcloud projects add-iam-policy-binding "$project" --member "serviceAccount:cas-api@$project.iam.gserviceaccount.com" \
+    --role roles/logging.viewer --condition=None >/dev/null 2>&1 && ok "cas-api can read logs (for /api/ops)" \
+    || warn "couldn't grant cas-api roles/logging.viewer yet (it's created by the first Terraform apply; re-run bootstrap after)"
   gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member "serviceAccount:$sa" --role roles/storage.objectAdmin >/dev/null \
     && ok "deploy SA can read/write state"
 

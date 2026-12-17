@@ -43,6 +43,35 @@ Then, after the first deploy: `./scripts/setup.sh seed` for the fictional demo a
 Optional secrets are mounted only if they have a value at deploy time, so after adding one, redeploy
 (Run workflow). The first four must have values or the deploy stops with a clear error.
 
+## cas-renderer (headless browser for the crawler)
+
+A second Cloud Run service from the same image (`RENDERER_MODE=true`): headless Chromium that the crawler calls
+when a plain download misses a page's content (listings loaded by JavaScript). Private: only the `cas-api` service
+account can invoke it (ID token), it has its own permission-less service account, scales to zero, and uses
+request-based billing (2 vCPU, 2 GiB while rendering, nothing when idle). `cas-api` finds it via `RENDERER_URL`.
+Per agency, Overview → Website crawl: Auto (default), Always use the browser, Never.
+
+## Diagnostics: /api/ops
+
+Read-only diagnostics across the whole call path, newest first, times in UTC:
+
+| Endpoint | What |
+|---|---|
+| `/api/ops/all?minutes=30` | everything below in one response |
+| `/api/ops/status` | revision, configured providers, DB health and counts |
+| `/api/ops/logs?minutes=60&severity=INFO&limit=200&q=&callId=` | Cloud Run logs: app events (`call_start`, `tool`, `call_end`, `call_summary`, `http`), request logs, errors |
+| `/api/ops/vapi/calls?limit=20` | Vapi's record of recent calls (status, endedReason, customer, transcript, summary) |
+| `/api/ops/twilio?minutes=60&limit=50` | Twilio error alerts and recent calls |
+
+Access is set in Terraform: `ops_public` (default `true`: no token needed) and `ops_redact` (default `false`: raw
+data). Secrets are masked either way. **Before real callers (prospects or clients) use the service, set
+`ops_public = false`** (then it needs `Authorization: Bearer <ADMIN_TOKEN>`) or at least `ops_redact = true`.
+
+The service account needs `roles/logging.viewer` for the logs endpoint (granted by `./scripts/setup.sh bootstrap`):
+`gcloud projects add-iam-policy-binding PROJECT --member serviceAccount:cas-api@PROJECT.iam.gserviceaccount.com --role roles/logging.viewer --condition=None`
+
+`ADMIN_TOKEN` and `VAPI_WEBHOOK_TOKEN` must be 32+ characters: the service refuses to start otherwise.
+
 ## After the first deploy
 
 - Admin console: the service URL (sign in with `ADMIN_TOKEN`).

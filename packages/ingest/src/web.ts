@@ -1,7 +1,8 @@
 // Fetching and cleaning web pages for the knowledge base.
-// Plain HTML over fetch. Sites that render content with JavaScript need a Playwright fetcher
-// (see docs/ingestion.md); it would implement the same fetchPage signature.
+// Plain HTML download first; pages that build their content with JavaScript fall back to a headless
+// browser (browser.ts) when needsBrowser() says the download missed the content.
 import { parse, type HTMLElement, type Node } from "node-html-parser";
+import { isPublicHttpUrl, renderPage } from "./browser";
 import { PipelineError } from "./errors";
 
 const USER_AGENT = "CleverAIBot/0.1 (+knowledge-base import for a client of Clever AI Solutions)";
@@ -33,7 +34,11 @@ export async function robotsDisallow(origin: string): Promise<string[]> {
 }
 
 /** Candidate page URLs from sitemap.xml and the start page's links, same origin only. */
-export async function discoverUrls(startUrl: string, maxPages: number): Promise<{ urls: string[]; fromSitemap: number; blocked: number }> {
+export async function discoverUrls(
+  startUrl: string,
+  maxPages: number,
+  mode: CrawlRenderMode = "auto",
+): Promise<{ urls: string[]; fromSitemap: number; blocked: number; startPageVia: "http" | "browser" }> {
   const start = normaliseUrl(startUrl);
   const origin = new URL(start).origin;
   const disallow = await robotsDisallow(origin);
@@ -55,19 +60,26 @@ export async function discoverUrls(startUrl: string, maxPages: number): Promise<
     // no sitemap: fall back to links on the start page
   }
 
-  const page = await fetchPage(start);
+  let page = mode === "always" ? await fetchPageWithBrowser(start) : await fetchPage(start);
+  const sameSiteLinks = (p: FetchResult) => (p.ok ? p.links.filter((l) => l.startsWith(origin) && !SKIP_EXT.test(l)) : []);
+  // A start page built with JavaScript has few or no links in the download: ask the browser instead.
+  if (mode === "auto" && fromSitemap === 0 && (sameSiteLinks(page).length < 3 || (!page.ok && page.code === "http_403"))) {
+    const rendered = await fetchPageWithBrowser(start);
+    if (rendered.ok && sameSiteLinks(rendered).length > sameSiteLinks(page).length) page = rendered;
+  }
   if (!page.ok && found.size === 1) throw new PipelineError(page.code, `Couldn't load ${start}: ${page.error}`, page.retryable);
-  if (page.ok) for (const link of page.links) if (link.startsWith(origin) && !SKIP_EXT.test(link)) found.add(link);
+  for (const link of sameSiteLinks(page)) found.add(link);
 
   const allowed = [...found].filter((u) => !disallow.some((p) => new URL(u).pathname.startsWith(p)));
-  return { urls: allowed.slice(0, maxPages), fromSitemap, blocked: found.size - allowed.length };
+  return { urls: allowed.slice(0, maxPages), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
 }
 
 export type FetchResult =
-  | { ok: true; title: string; text: string; links: string[] }
+  | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; dataResponses?: number; renderMs?: number }
   | { ok: false; error: string; code: string; retryable: boolean };
 
 export async function fetchPage(url: string): Promise<FetchResult> {
+  if (!isPublicHttpUrl(url)) return { ok: false, code: "blocked_url", retryable: false, error: "Not a public web address" };
   let res: Response;
   try {
     res = await fetch(url, { headers: { "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(15000) });
@@ -83,7 +95,12 @@ export async function fetchPage(url: string): Promise<FetchResult> {
   const type = res.headers.get("content-type") ?? "";
   if (!type.includes("text/html")) return { ok: false, code: "not_html", retryable: false, error: `Not an HTML page (${type || "unknown type"})` };
 
-  const root = parse(await res.text());
+  return { ...parseHtml(await res.text(), url), via: "http" };
+}
+
+/** Title, readable text (markdown-ish) and absolute links from an HTML document. */
+export function parseHtml(html: string, url: string): { ok: true; title: string; text: string; links: string[] } {
+  const root = parse(html);
   const title = (root.querySelector("title")?.text ?? url).replace(/\s+/g, " ").trim().slice(0, 200);
   const links = root
     .querySelectorAll("a[href]")
@@ -98,6 +115,56 @@ export async function fetchPage(url: string): Promise<FetchResult> {
   root.querySelectorAll("script, style, noscript, svg, iframe, nav, footer, header, form").forEach((el) => el.remove());
   const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector("body") ?? root;
   return { ok: true, title, text: toMarkdown(main), links };
+}
+
+// ------------------------------------------------------------------ browser fallback
+
+const MAX_DATA_TEXT = 15_000;
+
+/** Open the page in the headless browser; the JSON it loaded is appended so extraction can read it. */
+export async function fetchPageWithBrowser(url: string): Promise<FetchResult> {
+  const r = await renderPage(url);
+  if (!r.ok) return r;
+  const parsed = parseHtml(r.html, r.finalUrl || url);
+  let text = parsed.text;
+  if (r.data.length) {
+    const parts: string[] = [];
+    let used = 0;
+    for (const d of r.data) {
+      const json = JSON.stringify(d.json);
+      const room = MAX_DATA_TEXT - used;
+      if (room < 200) break;
+      const chunk = json.length > room ? `${json.slice(0, room)}…` : json;
+      parts.push(`Source: ${d.url}\n${chunk}`);
+      used += chunk.length;
+    }
+    text += `\n\n## Data the page loaded (JSON from the site's own requests)\n\n${parts.join("\n\n")}`;
+  }
+  return { ...parsed, text, via: "browser", dataResponses: r.data.length, renderMs: r.ms };
+}
+
+export type CrawlRenderMode = "auto" | "always" | "never";
+
+const LISTING_URL = /(to-?let|to-?rent|lettings?|rentals?|propert(y|ies)|listings?|search|available|homes|flats|apartments)/i;
+const PRICE = /£\s?\d[\d,]{2,}/;
+const BEDS = /\b(\d+\s*(bed|bedroom|br)s?|studio)\b/i;
+
+export const looksLikeListingUrl = (url: string) => LISTING_URL.test(new URL(url).pathname);
+export const hasPropertySignals = (text: string) => PRICE.test(text) && BEDS.test(text);
+
+/**
+ * Should this page be rendered in the browser? Returns a reason, or null to keep the plain download.
+ * `siteNeedsBrowser`: an earlier page on this site only showed its listings in the browser.
+ */
+export function needsBrowser(url: string, plain: FetchResult | null, mode: CrawlRenderMode, siteNeedsBrowser: boolean): string | null {
+  if (mode === "never") return null;
+  if (mode === "always") return "Set to always use the browser for this agency";
+  if (siteNeedsBrowser && looksLikeListingUrl(url)) return "Listings on this site only appear in the browser";
+  if (!plain) return null;
+  if (!plain.ok) return plain.code === "http_403" ? "The plain download was blocked (403); trying a real browser" : null;
+  if (plain.text.length < 200) return "The downloaded page was almost empty (likely built with JavaScript)";
+  if (looksLikeListingUrl(url) && !hasPropertySignals(plain.text)) return "Looks like a listings page, but no prices or bedrooms in the download";
+  return null;
 }
 
 const BLOCK_TAGS = new Set(["p", "li", "td", "dd", "dt", "blockquote"]);

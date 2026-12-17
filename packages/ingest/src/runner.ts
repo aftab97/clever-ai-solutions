@@ -21,7 +21,15 @@ import { extractionNotConfiguredReason } from "./llm";
 import { checklistFor, type PipelineRun, type PipelineStep } from "@cas/shared";
 import { mapToChecklist } from "./mapper";
 import { approveDocument } from "./pipeline";
-import { discoverUrls, fetchPage } from "./web";
+import { type CrawlRenderMode, discoverUrls, fetchPage, fetchPageWithBrowser, hasPropertySignals, looksLikeListingUrl, needsBrowser } from "./web";
+
+/** Per crawl run: once a listings page only shows its listings in the browser, render the site's other listing pages directly. */
+const siteNeedsBrowser = new Map<string, boolean>();
+
+async function renderModeFor(businessId: string): Promise<CrawlRenderMode> {
+  const m = (await getBusiness(businessId))?.settings?.crawl_render;
+  return m === "always" || m === "never" ? m : "auto";
+}
 
 type Logger = { error: (obj: unknown, msg?: string) => void };
 let log: Logger = console;
@@ -67,14 +75,24 @@ export async function startCrawl(businessId: string, startUrl: string, maxPages 
   const run = await createRun(businessId, kind, { startUrl, maxPages });
   runInBackground(run.id, async () => {
     const discover = await addStep(run.id, businessId, "discover", startUrl);
+    const mode = await renderModeFor(businessId);
     const found = await runStep(discover, async (): Promise<StepResult> => {
-      const result = await discoverUrls(startUrl, maxPages);
-      return { output: { pages: result.urls.length, fromSitemap: result.fromSitemap, blockedByRobots: result.blocked, urls: result.urls } };
+      const result = await discoverUrls(startUrl, maxPages, mode);
+      return {
+        output: {
+          pages: result.urls.length, fromSitemap: result.fromSitemap, blockedByRobots: result.blocked, urls: result.urls,
+          startPageVia: result.startPageVia, renderMode: mode,
+        },
+      };
     });
     if (!found) return;
-    for (const url of found.urls as string[]) {
-      await fetchAndMap(run.id, businessId, url, kind === "refresh");
-      await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+    try {
+      for (const url of found.urls as string[]) {
+        await fetchAndMap(run.id, businessId, url, kind === "refresh");
+        await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+      }
+    } finally {
+      siteNeedsBrowser.delete(run.id);
     }
   });
   return run;
@@ -91,24 +109,50 @@ export async function startRefresh(businessId: string): Promise<PipelineRun> {
 async function fetchAndMap(runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep) {
   const fetchStep = existingFetch ?? (await addStep(runId, businessId, "fetch", url));
   const fetched = await runStep(fetchStep, async (): Promise<StepResult> => {
-    const page = await fetchPage(url);
+    const mode = await renderModeFor(businessId);
+    const known = siteNeedsBrowser.get(runId) ?? false;
+    // Plain download first, unless we already know this page needs the browser.
+    const direct = needsBrowser(url, null, mode, known);
+    const plain = direct ? null : await fetchPage(url);
+    const reason = direct ?? needsBrowser(url, plain, mode, known);
+    let page = plain;
+    let renderNote: string | undefined;
+    if (reason) {
+      const rendered = await fetchPageWithBrowser(url);
+      if (rendered.ok) {
+        page = rendered;
+        if (looksLikeListingUrl(url) && hasPropertySignals(rendered.text) && !(plain?.ok && hasPropertySignals(plain.text))) siteNeedsBrowser.set(runId, true);
+      } else if (plain?.ok) {
+        renderNote = `Browser fallback failed (${rendered.error}); kept the plain download`;
+      } else {
+        page = rendered;
+      }
+    }
+    if (!page) throw new Error("Nothing fetched");
     if (!page.ok) throw new PipelineError(page.code, page.error, page.retryable);
-    if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length } };
+    const how = {
+      fetchedWith: page.via,
+      ...(reason ? { browserReason: reason } : {}),
+      ...(page.via === "browser" ? { dataResponses: page.dataResponses ?? 0, renderMs: page.renderMs } : {}),
+      ...(renderNote ? { note: renderNote } : {}),
+    };
+    if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length, ...how } };
 
     const existing = await getDocumentBySourceUrl(businessId, url);
     if (existing) {
-      if (existing.content === page.text) return { output: { documentId: existing.id, action: "unchanged", title: existing.title } };
+      if (existing.content === page.text) return { output: { documentId: existing.id, action: "unchanged", title: existing.title, ...how } };
       const updated = await updateDocument(existing.id, { content: page.text, title: page.title });
       return {
         output: {
           documentId: existing.id,
           action: existing.status === "approved" ? "changed: back to draft for review" : "updated draft",
           title: updated?.title ?? page.title,
+          ...how,
         },
       };
     }
     const doc = await createDocument({ businessId, title: page.title, content: page.text, source: "crawl", sourceUrl: url, status: "draft" });
-    return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length } };
+    return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length, ...how } };
   });
   if (!fetched?.documentId) return;
   const documentId = String(fetched.documentId);

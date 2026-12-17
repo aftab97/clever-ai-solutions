@@ -62,41 +62,59 @@ export function baseUrl(req: FastifyRequest): string {
 /** Run one tool call; always returns a string for the model, never throws. */
 export async function runTool(business: Business, name: string, rawArgs: unknown, callId: string | null, customer: string | null, log: FastifyInstance["log"]): Promise<string> {
   const handler = VERTICAL_MODULES[business.vertical].handlers[name as ToolName];
-  if (!handler) return `Tool ${name} isn't available. Take a message instead.`;
+  if (!handler) {
+    log.warn({ event: "tool", callId, business: business.slug, tool: name, ok: false }, `tool ${name} not available for ${business.vertical}`);
+    return `Tool ${name} isn't available. Take a message instead.`;
+  }
   let args: Record<string, unknown> = {};
   try {
     args = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : ((rawArgs ?? {}) as Record<string, unknown>);
   } catch {
+    log.warn({ event: "tool", callId, business: business.slug, tool: name, ok: false }, `tool ${name}: invalid arguments`);
     return "The tool arguments weren't valid. Try again.";
   }
+  const t0 = Date.now();
   try {
     const result = await handler({ business, callId, customerNumber: customer }, args);
-    return typeof result === "string" ? result : JSON.stringify(result);
+    const text = typeof result === "string" ? result : JSON.stringify(result);
+    log.info({ event: "tool", callId, business: business.slug, tool: name, ms: Date.now() - t0, ok: true, args, resultPreview: text.slice(0, 1000) }, `tool ${name} ok`);
+    return text;
   } catch (err) {
-    log.error({ err, tool: name, businessId: business.id }, "tool failed");
+    log.error({ event: "tool", callId, business: business.slug, tool: name, ms: Date.now() - t0, ok: false, args, err }, `tool ${name} failed`);
     return "Something went wrong on our side. Apologise and take a message so the team can call back.";
   }
 }
 
 export async function vapiRoutes(app: FastifyInstance) {
   app.post("/vapi/webhook", async (req, reply) => {
-    if (!authorised(req)) return reply.code(401).send({ error: "unauthorised" });
+    if (!authorised(req)) {
+      req.log.warn({ event: "vapi", ok: false }, "webhook rejected: wrong or missing token (check the server URL auth in Vapi)");
+      return reply.code(401).send({ error: "unauthorised" });
+    }
     const message = (req.body as { message?: VapiMessage })?.message;
     if (!message?.type) return reply.code(400).send({ error: "missing message" });
+    const callId = message.call?.id ?? null;
 
     switch (message.type) {
       case "assistant-request": {
+        const t0 = Date.now();
         const business = await resolveBusinessForCall(calledNumber(message), phoneNumberId(message), config.publicDemoSlug);
-        if (!business) return { error: "This number isn't set up yet. Please try again later." };
+        if (!business) {
+          req.log.warn({ event: "call_start", callId, called: calledNumber(message), customer: customerNumber(message), phoneNumberId: phoneNumberId(message), ok: false }, "no business for the number called");
+          return { error: "This number isn't set up yet. Please try again later." };
+        }
         remember(message.call?.id, business.id);
         recordNumberCall(calledNumber(message), phoneNumberId(message)).catch((err) => req.log.warn({ err }, "couldn't record call on number"));
-        return { assistant: await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`) };
+        const assistant = await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`);
+        req.log.info({ event: "call_start", callId, business: business.slug, called: calledNumber(message), customer: customerNumber(message), phoneNumberId: phoneNumberId(message), ms: Date.now() - t0 }, `call started for ${business.slug}`);
+        return { assistant };
       }
 
       case "tool-calls": {
         const business = await businessFor(message);
         const calls = message.toolCallList ?? [];
         if (!business) {
+          req.log.warn({ event: "tool", callId, tools: calls.map((c) => c.function.name), ok: false }, "tool calls for an unknown call/business");
           return { results: calls.map((c) => ({ name: c.function.name, toolCallId: c.id, result: "Sorry, I can't access the agency's systems right now. Take a message." })) };
         }
         remember(message.call?.id, business.id);
@@ -129,10 +147,14 @@ export async function vapiRoutes(app: FastifyInstance) {
           });
           callBusiness.delete(message.call.id);
         }
+        const duration = started && ended ? Math.round((ended.getTime() - started.getTime()) / 1000) : null;
+        req.log.info({ event: "call_end", callId, business: business?.slug ?? null, endedReason: message.endedReason ?? null, durationSeconds: duration, costUsd: message.cost ?? null }, `call ended: ${message.endedReason ?? "unknown"}`);
+        if (message.analysis?.summary) req.log.info({ event: "call_summary", callId, business: business?.slug ?? null, summary: message.analysis.summary }, "call summary");
         return { ok: true };
       }
 
       default:
+        req.log.debug({ event: "vapi", type: message.type, callId }, `vapi ${message.type}`);
         return { ok: true };
     }
   });

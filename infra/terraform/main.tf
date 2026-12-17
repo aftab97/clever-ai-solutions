@@ -27,6 +27,7 @@ locals {
   # Cloud Run's deterministic URL (https://SERVICE-PROJECT_NUMBER.REGION.run.app) unless a custom domain is set,
   # so Vapi webhook URLs are right on the very first deploy.
   public_base_url = var.public_base_url != "" ? var.public_base_url : "https://cas-api-${data.google_project.this.number}.${var.region}.run.app"
+  renderer_url    = "https://cas-renderer-${data.google_project.this.number}.${var.region}.run.app"
 }
 
 data "google_project" "this" {}
@@ -41,7 +42,24 @@ resource "google_artifact_registry_repository" "cas" {
   location      = var.region
   repository_id = "cas"
   format        = "DOCKER"
-  depends_on    = [google_project_service.apis]
+
+  # Every deploy pushes a new image (~1 GB with the browser): keep the 10 newest, delete the rest.
+  cleanup_policy_dry_run = false
+  cleanup_policies {
+    id     = "keep-recent"
+    action = "KEEP"
+    most_recent_versions {
+      keep_count = 10
+    }
+  }
+  cleanup_policies {
+    id     = "delete-old"
+    action = "DELETE"
+    condition {
+      older_than = "604800s"
+    }
+  }
+  depends_on = [google_project_service.apis]
 }
 
 resource "google_service_account" "api" {
@@ -142,6 +160,18 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "NOTIFIER"
         value = "twilio"
       }
+      env {
+        name  = "RENDERER_URL"
+        value = local.renderer_url
+      }
+      env {
+        name  = "OPS_PUBLIC"
+        value = tostring(var.ops_public)
+      }
+      env {
+        name  = "OPS_REDACT"
+        value = tostring(var.ops_redact)
+      }
 
       dynamic "env" {
         for_each = toset(local.mounted_secrets)
@@ -177,4 +207,68 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+# ------------------------------------------------------------------ cas-renderer
+# Headless Chromium for the crawler's browser fallback. Same image as cas-api, started with RENDERER_MODE=true.
+# Private (only cas-api may call it), scales to zero, and is billed only while rendering, so it costs ~nothing
+# between crawls and never competes with live calls for CPU or memory.
+
+resource "google_service_account" "renderer" {
+  account_id   = "cas-renderer"
+  display_name = "Clever AI Solutions renderer (no permissions)"
+}
+
+resource "google_cloud_run_v2_service" "renderer" {
+  count    = var.image == "" ? 0 : 1
+  name     = "cas-renderer"
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_ALL" # reachable, but IAM below only lets cas-api invoke it
+
+  template {
+    service_account                  = google_service_account.renderer.email
+    timeout                          = "120s"
+    max_instance_request_concurrency = 2
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = 2
+    }
+
+    containers {
+      image = var.image
+
+      resources {
+        limits = { cpu = "2", memory = "2Gi" }
+        cpu_idle          = true # request-based billing: pay only while a page is rendering
+        startup_cpu_boost = true
+      }
+
+      env {
+        name  = "RENDERER_MODE"
+        value = "true"
+      }
+      env {
+        name  = "NODE_ENV"
+        value = "production"
+      }
+
+      startup_probe {
+        http_get {
+          path = "/health"
+        }
+        initial_delay_seconds = 1
+        period_seconds        = 3
+        failure_threshold     = 10
+      }
+    }
+  }
+}
+
+resource "google_cloud_run_v2_service_iam_member" "renderer_invoker" {
+  count    = var.image == "" ? 0 : 1
+  name     = google_cloud_run_v2_service.renderer[0].name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.api.email}"
 }

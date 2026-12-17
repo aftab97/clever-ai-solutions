@@ -28,11 +28,12 @@ pnpm monorepo (pnpm@10), TypeScript, Node 24.
   - `src/vapi/`: assistant builder + webhook (tool-calls, end-of-call-report).
   - `src/telephony/provision.ts`: Twilio sync → Vapi register → assign, as pipeline steps; buy UK number (needs Bundle/Address SIDs; costs money, requires explicit confirm).
   - `src/notifier.ts`: console or Twilio SMS/voice alerts; every send logged.
+  - `src/ops/`: `/api/ops/*` read-only diagnostics (Cloud Run logs, Vapi calls, Twilio alerts, DB status). Public + raw for now (`ops_public`/`ops_redact` in Terraform); secrets always masked.
 - `apps/admin`: React 19 + Vite + Tailwind + TanStack Query. Businesses, per-business tabs (Overview, Checklist, Pipeline, Review, Knowledge, Listings/Viewings/Maintenance, Activity, Test agent), Numbers, Settings (model pickers).
 - `packages/db`: postgres.js, `migrations/001_init.sql` (single migration; pgvector hnsw cosine), seed (fictional "Hartwell & Co Lettings", slug `hartwell-demo`, public demo number).
-- `packages/ingest`: crawl (sitemap + links, robots), fetch, LLM extract (zod schemas, `generateText` + `Output.object`), checklist mapping, chunk + embed, review/apply, runner with retries; `errors.ts` classifies failures.
+- `packages/ingest`: crawl (sitemap + links, robots), fetch (plain download; headless-browser fallback via the private `cas-renderer` Cloud Run service when listings/text are missing: `browser.ts`, `needsBrowser()` in `web.ts`), LLM extract (zod schemas, `generateText` + `Output.object`), checklist mapping, chunk + embed, review/apply, runner with retries; `errors.ts` classifies failures.
 - `packages/shared`: types, tool definitions, verticals + checklists, model lists, London time helpers.
-- `infra/terraform`: APIs, Artifact Registry `cas`, SA `cas-api`, Secret Manager secrets, Cloud Run v2 `cas-api` (created only once `image` is set), public invoker. Region `europe-west2`. State is local (GCS backend commented out in `versions.tf`).
+- `infra/terraform`: APIs, Artifact Registry `cas`, SA `cas-api`, Secret Manager secrets, Cloud Run v2 `cas-api` (created only once `image` is set), public invoker. Region `europe-west2`. State in GCS (`gs://<project>-cas-tfstate/cas`).
 - `scripts/setup.sh`: end-to-end setup (see below). Logs to `.setup/setup.log` (gitignored, no secret values).
 - `docs/`: architecture, pipeline, telephony, deployment.
 
@@ -69,6 +70,9 @@ After deploy: Vapi server URL `<service_url>/vapi/webhook` with `Authorization: 
 Buy/import Twilio UK numbers, then Numbers → Sync in the admin UI.
 
 ## Debugging (run these yourself; Aftab's gcloud/gh are signed in)
+
+Quickest: `curl -s <service_url>/api/ops/all?minutes=30` (logs + Vapi + Twilio + DB in one go; see docs/deployment.md).
+App log events to filter on: `call_start`, `tool`, `call_end`, `call_summary`, `http`, `http_error`.
 
 ```
 gh run list --limit 5                    # recent CI/CD runs

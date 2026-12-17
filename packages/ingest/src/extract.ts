@@ -6,7 +6,7 @@ import { z } from "zod";
 import { CORE_CHECKLIST, VERTICALS, type ChecklistItem, type VerticalId } from "@cas/shared";
 import { extractionModel } from "./llm";
 
-const MAX_PAGE_CHARS = 14000; // ~3,500 tokens of page text per call
+const MAX_PAGE_CHARS = 30000; // ~7,500 tokens per call: page text plus any JSON the page loaded (browser fallback)
 
 const weekday = z.object({ open: z.string().describe("HH:MM, 24-hour"), close: z.string().describe("HH:MM, 24-hour") }).nullable();
 

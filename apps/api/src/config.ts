@@ -4,9 +4,12 @@ loadEnv();
 
 const isProduction = process.env.NODE_ENV === "production";
 
-function secret(name: string): string {
+function secret(name: string, minLength = 0): string {
   const value = process.env[name];
   if (!value && isProduction) throw new Error(`${name} must be set in production`);
+  if (value && isProduction && value.length < minLength) {
+    throw new Error(`${name} is too short (${value.length} characters; needs ${minLength}+). Generate one: openssl rand -hex 32`);
+  }
   return value ?? "";
 }
 
@@ -14,8 +17,12 @@ export const config = {
   isProduction,
   port: Number(process.env.PORT ?? 8080),
   publicBaseUrl: process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || null,
-  vapiWebhookToken: secret("VAPI_WEBHOOK_TOKEN"),
-  adminToken: secret("ADMIN_TOKEN"),
+  vapiWebhookToken: secret("VAPI_WEBHOOK_TOKEN", 32),
+  adminToken: secret("ADMIN_TOKEN", 32),
+  // /api/ops diagnostics without a token (redacted output). Off unless explicitly "true".
+  opsPublic: process.env.OPS_PUBLIC === "true",
+  // Mask personal data in /api/ops output. Secrets are masked either way. Default on; set OPS_REDACT=false for raw.
+  opsRedact: process.env.OPS_REDACT !== "false",
   publicDemoSlug: process.env.PUBLIC_DEMO_TENANT_SLUG ?? "hartwell-demo",
   adminDist: process.env.ADMIN_DIST ?? null,
   agent: {
