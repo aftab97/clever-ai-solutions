@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prints Terraform inputs as KEY=value lines (for $GITHUB_ENV):
 #   TF_VAR_optional_secrets: optional secrets that have a value, so Cloud Run only mounts those
-#   CURRENT_IMAGE: the image Cloud Run runs now ("" if the service doesn't exist yet)
+#   CURRENT_IMAGE / TF_VAR_base_image: the image cas-api runs now ("" if the service doesn't exist yet)
+#   TF_VAR_renderer_current_image: the image cas-renderer serves now ("" if missing or unhealthy)
 set -euo pipefail
 : "${PROJECT_ID:?}" "${REGION:?}"
 
@@ -16,3 +17,12 @@ echo "TF_VAR_optional_secrets=[$(IFS=,; echo "${have[*]:-}")]"
 
 current="$(gcloud run services describe cas-api --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
 echo "CURRENT_IMAGE=$current"
+echo "TF_VAR_base_image=$current"
+
+# The renderer's own image, only if it exists and is healthy (a failed renderer is removed and recreated).
+renderer_ready="$(gcloud run services describe cas-renderer --project "$PROJECT_ID" --region "$REGION" --format='value(status.conditions[0].status)' 2>/dev/null || true)"
+renderer_image=""
+if [ "$renderer_ready" = "True" ]; then
+  renderer_image="$(gcloud run services describe cas-renderer --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
+fi
+echo "TF_VAR_renderer_current_image=$renderer_image"

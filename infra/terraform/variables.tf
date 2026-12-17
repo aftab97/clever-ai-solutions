@@ -69,3 +69,15 @@ variable "ops_redact" {
   type        = bool
   default     = false
 }
+
+variable "base_image" {
+  description = "Set by CI (scripts/ci/tf-env.sh): the image cas-api runs before this deploy. When image == base_image (the first of the deploy's two applies), the renderer keeps its own current image instead of being moved to an image that may predate renderer mode."
+  type        = string
+  default     = ""
+}
+
+variable "renderer_current_image" {
+  description = "Set by CI: the image the cas-renderer service currently serves, or empty if it doesn't exist or isn't healthy."
+  type        = string
+  default     = ""
+}
