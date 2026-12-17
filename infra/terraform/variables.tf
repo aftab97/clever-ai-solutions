@@ -99,3 +99,9 @@ variable "extraction" {
   type        = object({ provider = string, model = string })
   default     = { provider = "openai", model = "gpt-6-luna" }
 }
+
+variable "admin_public" {
+  description = "TEMPORARY: the whole admin API works without a token (including buying numbers and deleting data). Set false to lock it again."
+  type        = bool
+  default     = true
+}

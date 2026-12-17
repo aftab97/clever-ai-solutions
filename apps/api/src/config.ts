@@ -21,6 +21,9 @@ export const config = {
   adminToken: secret("ADMIN_TOKEN", 32),
   // /api/ops diagnostics without a token (redacted output). Off unless explicitly "true".
   opsPublic: process.env.OPS_PUBLIC === "true",
+  // TEMPORARY (17 Dec 2026, Aftab's call): the whole admin API works without a token, including buying
+  // numbers and deleting data. Turn off with Terraform var admin_public = false.
+  adminPublic: process.env.ADMIN_PUBLIC === "true",
   // Mask personal data in /api/ops output. Secrets are masked either way. Default on; set OPS_REDACT=false for raw.
   opsRedact: process.env.OPS_REDACT !== "false",
   publicDemoSlug: process.env.PUBLIC_DEMO_TENANT_SLUG ?? "hartwell-demo",

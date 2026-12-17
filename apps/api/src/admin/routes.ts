@@ -69,6 +69,7 @@ async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
 export async function adminRoutes(app: FastifyInstance) {
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
     if (!config.adminToken && !config.isProduction) return;
+    if (config.adminPublic) return; // TEMPORARY: whole admin API open (Aftab, 17 Dec 2026)
     if (req.headers.authorization !== `Bearer ${config.adminToken}`) return reply.code(401).send({ error: "unauthorised" });
   });
   app.setErrorHandler((err: Error, _req, reply) => {

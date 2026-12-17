@@ -207,6 +207,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = tostring(var.ops_public)
       }
       env {
+        name  = "ADMIN_PUBLIC"
+        value = tostring(var.admin_public)
+      }
+      env {
         name  = "OPS_REDACT"
         value = tostring(var.ops_redact)
       }
