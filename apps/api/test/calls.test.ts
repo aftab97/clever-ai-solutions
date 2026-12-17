@@ -145,6 +145,19 @@ const msg = await tool("take_message", { for_team: "lettings", caller_name: "Tes
 assert.match(msg, /isn't confirmed/);
 console.log("✓ asks if the caller ID is the best number; nothing stored until the number is confirmed (emergencies excepted)");
 
+// Demo defaults: no viewing schedule → weekday 9–5 slots; no opening hours → never "closed"
+const bare = { ...business!, slug: "bare-demo", status: "demo" as const, settings: {}, office_hours: {} };
+const bareSlots = await runTool(bare as never, "check_viewing_availability", { property_ref: "HW-1023" }, null, null, log);
+const parsedSlots = JSON.parse(bareSlots).slots as { spoken: string }[];
+assert.ok(parsedSlots.length > 0, bareSlots);
+assert.ok(parsedSlots.every((x) => /^(Monday|Tuesday|Wednesday|Thursday|Friday) .* at (09|1[0-6]):00$/.test(x.spoken)), JSON.stringify(parsedSlots));
+const barePrompt = lettingAgent.buildPrompt(bare as never, new Date(), {});
+assert.doesNotMatch(barePrompt, /currently CLOSED|currently OPEN/);
+assert.match(barePrompt, /Office hours: not listed/);
+const clientNoSchedule = await runTool({ ...bare, slug: "bare-client", status: "active" } as never, "check_viewing_availability", { property_ref: "HW-1023" }, null, null, log);
+assert.match(clientNoSchedule, /No viewing slots/, "live clients never get invented viewing times");
+console.log("✓ demos without settings offer Mon–Fri 9–5 viewings and don't claim the office is closed");
+
 await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
 await db()`delete from la_maintenance_tickets where tenant_name = 'Test Tenant'`;

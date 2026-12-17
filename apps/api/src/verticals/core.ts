@@ -58,6 +58,9 @@ export function describeHours(hours: OfficeHours): string {
 }
 
 /** Whether the office is open at `now` (London time). */
+/** True if any opening hours are set (unknown hours must never be read out as "closed"). */
+export const hasHours = (b: Business) => Object.values(b.office_hours ?? {}).some(Boolean);
+
 export function isOpen(business: Business, now: Date): boolean {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })

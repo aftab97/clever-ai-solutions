@@ -43,6 +43,7 @@ export function scrubText(text: string, mode: ScrubMode = "redacted"): string {
 export function scrub<T>(value: T, mode: ScrubMode = "redacted", depth = 0): T {
   if (depth > 12) return "[truncated]" as T;
   if (typeof value === "string") return scrubText(value, mode) as T;
+  if (value instanceof Date) return value.toISOString() as T;
   if (Array.isArray(value)) return value.map((v) => scrub(v, mode, depth + 1)) as T;
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};

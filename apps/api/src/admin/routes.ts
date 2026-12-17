@@ -10,7 +10,7 @@ import {
   retryFailed, retryStep, startCrawl, startEmbed, startRefresh,
 } from "@cas/ingest";
 import {
-  AGENT_MODELS, checklistFor, EXTRACTION_MODELS, isVerticalId, PROVIDER_KEY_ENV, VERTICAL_LIST,
+  AGENT_MODELS, checklistFor, isDemoBusiness, EXTRACTION_MODELS, isVerticalId, PROVIDER_KEY_ENV, VERTICAL_LIST,
   type Business, type BusinessInput, type ChecklistItem, type ChecklistStatus, type ModelChoice, type ModelProvider,
   type ModelSettings, type PhoneNumberPurpose, type PropertyInput,
 } from "@cas/shared";
@@ -37,6 +37,7 @@ async function businessOr404(id: string): Promise<Business> {
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
 async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
+  const demo = isDemoBusiness(b, config.publicDemoSlug);
   const topics = await approvedTopicCounts(b.id);
   const listings = b.vertical === "letting_agent" ? await lettings.countAvailable(b.id) : 0;
   const customKeys = new Set(b.custom_items.map((i) => i.key));
@@ -51,6 +52,7 @@ async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
       const v = b.settings[item.target ?? item.key];
       complete = !!v && (typeof v !== "object" || Object.keys(v as object).length > 0);
       detail = complete ? "Configured" : "Not configured";
+      if (!complete && demo && item.target === "viewing_schedule") detail = "Not set: demo uses Mon–Fri, 9am–5pm";
     } else if (item.kind === "structured") {
       complete = listings > 0;
       detail = `${listings} available`;
@@ -59,7 +61,8 @@ async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
       complete = n > 0;
       detail = n ? `${n} approved document${n === 1 ? "" : "s"}` : "No approved documents";
     }
-    return { ...item, complete, detail, custom: customKeys.has(item.key) };
+    const optionalForDemo = item.required && !item.demoRequired;
+    return { ...item, required: demo ? item.required && !!item.demoRequired : item.required, complete, detail, custom: customKeys.has(item.key), optionalForDemo };
   });
 }
 

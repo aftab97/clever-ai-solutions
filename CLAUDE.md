@@ -86,6 +86,15 @@ curl -s "$(cd infra/terraform && terraform output -raw service_url)/api/health"
 
 Logs can contain caller phone numbers and call content: summarise what matters, don't paste whole logs into files that get committed.
 
+## Backlog (agreed, not built yet)
+
+- **Sales vs lettings listings.** Agencies that also sell (e.g. Granite) have sales pages; extraction must tag each listing
+  as to-let or for-sale, keep sales out of rental search/viewings, and let the demo checklist accept either
+  ("listings to let or for sale" is the one item a demo needs).
+- Voice agent model: move off `gpt-4.1-mini` before OpenAI shuts it down on 14 Jan 2027 (test call first; check Vapi supports the replacement).
+- Page topic tagging (mapper) labels most pages "landlord_services": improve.
+- Text sender for SMS (UK mobile number or alphanumeric sender name); 020 numbers can't text.
+
 ## Rules
 
 - Changes ship by merging to `main` (auto-deploys). Ask before anything else billable or irreversible: buying phone numbers, deleting GCP resources or data, manual `terraform apply`/`destroy`.

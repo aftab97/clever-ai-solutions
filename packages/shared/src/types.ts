@@ -197,6 +197,11 @@ export interface CoreActivity {
 /** Viewing slot start times per weekday, e.g. { sat: ["10:00", "11:00"] }. Stored in businesses.settings. */
 export type ViewingSchedule = Partial<Record<WeekdayKey, string[]>>;
 
+/** Viewing slots a demo agency offers when none are set: Monday to Friday, hourly, 9am (last start 4pm). */
+export const DEMO_VIEWING_SCHEDULE: ViewingSchedule = Object.fromEntries(
+  (["mon", "tue", "wed", "thu", "fri"] as const).map((d) => [d, ["09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00"]]),
+);
+
 export interface LettingSettings {
   viewing_schedule?: ViewingSchedule;
   viewing_capacity?: number;

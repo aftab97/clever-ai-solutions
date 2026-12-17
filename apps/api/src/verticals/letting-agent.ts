@@ -1,7 +1,7 @@
 // Letting agent vertical: prompt and tool handlers.
 import { insertLead, lettings } from "@cas/db";
 import {
-  addDays, isDemoBusiness, londonHour, londonToUtc, londonToday, spokenLondon, weekdayOf,
+  addDays, DEMO_VIEWING_SCHEDULE, isDemoBusiness, londonHour, londonToUtc, londonToday, spokenLondon, weekdayOf,
   type Business, type LettingSettings, type Property,
 } from "@cas/shared";
 import { config } from "../config";
@@ -10,7 +10,7 @@ import { viewingConfirmationEmail, viewingConfirmationText } from "../email-temp
 import { notifier } from "../notifier";
 
 const isDemo = (b: Business) => isDemoBusiness(b, config.publicDemoSlug);
-import { describeHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
+import { describeHours, hasHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
 import { bool, num, str, UNCONFIRMED_MOBILE, type CallContext, type ToolHandler, type VerticalModule } from "./types";
 
 const settingsOf = (b: Business) => b.settings as LettingSettings;
@@ -72,7 +72,8 @@ const getPropertyDetails: ToolHandler = async ({ business }, a) => {
 
 async function openSlots(business: Business, property: Property, fromDate: string, days = 10) {
   const s = settingsOf(business);
-  const schedule = s.viewing_schedule ?? {};
+  // Demo agencies without a schedule offer weekday office-hours viewings so the demo can book.
+  const schedule = s.viewing_schedule && Object.keys(s.viewing_schedule).length ? s.viewing_schedule : isDemo(business) ? DEMO_VIEWING_SCHEDULE : {};
   const capacity = s.viewing_capacity ?? 2;
   const now = new Date();
   const start = londonToUtc(fromDate, "00:00");
@@ -221,8 +222,8 @@ function buildPrompt(b: Business, now: Date, call: CallContext = {}): string {
   return `## Who you are
 You are Ava, the AI receptionist for ${b.name}${b.branch_name ? ` (${b.branch_name} branch)` : ""}, a letting and property management agency${b.address ? ` at ${b.address}` : ""}.
 ${b.description ? `About the agency: ${b.description}\n` : ""}You answer the phone when the team is busy or the office is closed.
-Current date and time: ${londonNowText(now)} (UK). The office is currently ${open ? "OPEN" : "CLOSED"}.
-Office hours: ${describeHours(b.office_hours)}.
+Current date and time: ${londonNowText(now)} (UK).${hasHours(b) ? ` The office is currently ${open ? "OPEN" : "CLOSED"}.` : ""}
+Office hours: ${hasHours(b) ? describeHours(b.office_hours) : "not listed. If asked, say you don't have the office hours to hand and offer to take a message so the team can confirm."}
 ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 
 ## How you speak

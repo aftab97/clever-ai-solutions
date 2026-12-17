@@ -25,6 +25,8 @@ export interface ChecklistItem {
   kind: "profile" | "setting" | "structured" | "knowledge";
   target?: string;
   required: boolean;
+  /** Still required for demo businesses. Everything else is optional for a demo. */
+  demoRequired?: boolean;
   /** What to look for. Shown to people in the admin UI and given to the LLM extraction step. */
   hint: string;
 }
@@ -78,7 +80,7 @@ export const VERTICALS: Record<VerticalId, VerticalDefinition> = {
       "capture_landlord_lead",
     ],
     checklist: [
-      { key: "listings", label: "Current rental listings", kind: "structured", target: "listings", required: true,
+      { key: "listings", label: "Current rental listings", kind: "structured", target: "listings", required: true, demoRequired: true,
         hint: "Each property to let: address, area, postcode, bedrooms, rent per month, furnished or not, available date, pets policy, council tax band, EPC rating, key features." },
       { key: "viewing_times", label: "Viewing times", kind: "setting", target: "viewing_schedule", required: true,
         hint: "Days and times when viewings can be booked, and how many people per slot." },
@@ -111,4 +113,6 @@ export interface ChecklistStatus extends ChecklistItem {
   complete: boolean;
   detail: string;
   custom: boolean;
+  /** Required for a live client, optional while the business is a demo. */
+  optionalForDemo: boolean;
 }

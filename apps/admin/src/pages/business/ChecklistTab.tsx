@@ -35,6 +35,7 @@ export function ChecklistTab({ business }: { business: Business }) {
         <div className="flex-1">
           <Alert tone={ready ? "green" : "yellow"} title={ready ? "Ready to go live" : `${required.length - done} required item${required.length - done === 1 ? "" : "s"} missing`}>
             {done} of {required.length} required items complete. Core items apply to every business; the rest come from the vertical, plus any you add.
+            {items.some((i) => i.optionalForDemo && !i.required) && " Demos only need the basics: items marked “Optional for demos” become required when the business goes live."}
           </Alert>
         </div>
         <Button icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Add item</Button>
@@ -52,6 +53,7 @@ export function ChecklistTab({ business }: { business: Business }) {
                     <span className="text-sm font-medium text-gray-900">{i.label}</span>
                     <div className="mt-0.5 flex gap-1">
                       {i.required && <Badge tone="blue">Required</Badge>}
+                      {!i.required && i.optionalForDemo && <Badge tone="gray">Optional for demos</Badge>}
                       {i.custom && <Badge tone="purple">Custom</Badge>}
                     </div>
                   </div>

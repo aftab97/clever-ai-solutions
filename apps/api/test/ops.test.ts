@@ -46,6 +46,7 @@ assert.deepEqual(
   scrub({ transcript: "User: 07700 900123", args: { phone: "07700900123" }, authorization: "Bearer x", nested: { apiKey: "k", ok: 1 } }, "raw"),
   { transcript: "User: 07700 900123", args: { phone: "07700900123" }, nested: { ok: 1 } },
 );
+assert.deepEqual(scrub({ at: new Date("2026-12-17T16:00:00Z") }, "raw"), { at: "2026-12-17T16:00:00.000Z" });
 console.log("✓ raw mode (secrets still masked)");
 
 // ---- endpoints
@@ -80,6 +81,16 @@ assert.equal(pipe.json().ok, true, pipe.body);
 const notes = await app.inject({ method: "GET", url: "/api/ops/notifications?minutes=60" });
 assert.equal(notes.json().ok, true, notes.body);
 console.log("✓ ops endpoints (public, fail-soft sources)");
+
+// Checklist: demos only need the basics
+const { getBusinessBySlug } = await import("@cas/db");
+const hartwell = await getBusinessBySlug("hartwell-demo");
+const checklist = await app.inject({ method: "GET", url: `/api/admin/businesses/${hartwell!.id}/checklist`, headers: { authorization: `Bearer ${"a".repeat(40)}` } });
+const items = checklist.json() as { key: string; required: boolean; optionalForDemo: boolean }[];
+assert.equal(items.find((i) => i.key === "viewing_times")?.required, false, checklist.body);
+assert.equal(items.find((i) => i.key === "viewing_times")?.optionalForDemo, true);
+assert.equal(items.find((i) => i.key === "listings")?.required, true);
+console.log("✓ checklist: demo businesses only require the basics");
 
 // Admin stays locked even though ops is public
 const admin = await app.inject({ method: "GET", url: "/api/admin/verticals" });
