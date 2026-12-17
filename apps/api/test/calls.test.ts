@@ -172,6 +172,33 @@ const clientNoSchedule = await runTool({ ...bare, slug: "bare-client", status: "
 assert.match(clientNoSchedule, /No viewing slots/, "live clients never get invented viewing times");
 console.log("✓ demos without settings offer Mon–Fri 9–5 viewings and don't claim the office is closed");
 
+// Property search (Granite call 17 Dec): "Manchester M11 3UA" was matched as one phrase and found nothing.
+const { parseArea } = lettings;
+assert.deepEqual(parseArea("Manchester M11 3UA"), { outward: "M11", words: ["manchester"] });
+assert.deepEqual(parseArea("near Angel"), { outward: undefined, words: ["angel"] });
+assert.deepEqual(parseArea("N1"), { outward: "N1", words: [] });
+await db()`insert into la_properties (business_id, ref, address, area, postcode, bedrooms, rent_pcm, status)
+  values (${business!.id}, 'SRCH-1', '5 Ashton Old Road, Manchester M11 2AB', 'Openshaw', 'M11 2AB', 3, 1400, 'available'),
+         (${business!.id}, 'SRCH-2', '9 Deansgate, Manchester M1 1AA', 'City Centre', 'M1 1AA', 3, 1450, 'available'),
+         (${business!.id}, 'SRCH-3', '2 Chapel Street, Salford M3 5JZ', 'Salford', 'M3 5JZ', 4, 1650, 'available')`;
+try {
+  const m11 = await tool("search_properties", { area: "Manchester M11 3UA", min_bedrooms: 3, max_rent_pcm: 1500 });
+  assert.deepEqual(m11.properties.map((p: { ref: string }) => p.ref), ["SRCH-1"], JSON.stringify(m11));
+  const m1 = await tool("search_properties", { area: "M1", min_bedrooms: 3, max_rent_pcm: 1500 });
+  assert.deepEqual(m1.properties.map((p: { ref: string }) => p.ref), ["SRCH-2"], "M1 must not match M11");
+  const away = await tool("search_properties", { area: "Didsbury", min_bedrooms: 3, max_rent_pcm: 1500 });
+  assert.ok(away.properties.length >= 1, JSON.stringify(away));
+  assert.match(away.note, /Nothing matches in Didsbury.*other areas/);
+  const stretch = await tool("search_properties", { area: "Salford", min_bedrooms: 4, max_rent_pcm: 1500 });
+  assert.deepEqual(stretch.properties.map((p: { ref: string }) => p.ref), ["SRCH-3"], JSON.stringify(stretch));
+  assert.match(stretch.note, /slightly over budget/);
+  const nothing = await tool("search_properties", { area: "Salford", min_bedrooms: 9, max_rent_pcm: 1500 });
+  assert.match(nothing, /No available properties match/);
+  console.log("✓ property search: postcode district first, then elsewhere on the books, then up to 15% over budget");
+} finally {
+  await db()`delete from la_properties where business_id = ${business!.id} and ref like 'SRCH-%'`;
+}
+
 await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
 await db()`delete from la_maintenance_tickets where tenant_name = 'Test Tenant'`;

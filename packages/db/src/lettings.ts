@@ -11,13 +11,41 @@ export interface PropertySearch {
   furnished?: "furnished" | "unfurnished" | "either";
 }
 
+// Callers say areas loosely ("Manchester M11 3UA", "near Angel", "N1"). We match the postcode district
+// (outward code) or any meaningful word against the listing's area, address and postcode, rather than the
+// whole phrase, which almost never appears verbatim.
+const AREA_IGNORED = new Set([
+  "near", "around", "close", "to", "the", "area", "areas", "in", "of", "and", "or", "city", "centre", "center",
+  "greater", "uk", "england", "postcode", "district", "somewhere", "anywhere", "nearby",
+]);
+const POSTCODE = /\b([a-z]{1,2}\d[a-z\d]?)(?:\s*(\d[a-z]{2}))?\b/i;
+
+export function parseArea(area?: string): { outward?: string; words: string[] } {
+  if (!area?.trim()) return { words: [] };
+  const text = area.toLowerCase().replace(/[^a-z0-9 ]+/g, " ");
+  const pc = text.match(POSTCODE);
+  const outward = pc ? pc[1].toUpperCase() : undefined;
+  const rest = pc ? text.replace(pc[0], " ") : text;
+  const words = rest.split(/\s+/).filter((w) => w.length >= 3 && !/\d/.test(w) && !AREA_IGNORED.has(w));
+  return { outward, words: [...new Set(words)] };
+}
+
 export async function searchProperties(businessId: string, q: PropertySearch, limit = 3): Promise<Property[]> {
   const sql = db();
-  const areaLike = q.area ? `%${q.area.trim()}%` : null;
+  const { outward, words } = parseArea(q.area);
+  const anyArea = !outward && !words.length;
+  // Postcode district: "M11 3UA", "M11" or an address ending in it. "M1" must not match "M11".
+  const pcPatterns = outward ? [`${outward}`, `${outward} %`] : [];
+  const addrPcPatterns = outward ? [`%${outward} %`, `%${outward}`, `%${outward},%`] : [];
+  const wordPatterns = words.map((w) => `%${w}%`);
   return sql<Property[]>`
     select * from la_properties
     where business_id = ${businessId} and status = 'available'
-      and (${areaLike}::text is null or area ilike ${areaLike} or address ilike ${areaLike} or postcode ilike ${areaLike})
+      and (${anyArea}::boolean
+        or coalesce(postcode, '') ilike any(${pcPatterns}::text[])
+        or address ilike any(${addrPcPatterns}::text[])
+        or coalesce(area, '') ilike any(${wordPatterns}::text[])
+        or address ilike any(${wordPatterns}::text[]))
       and (${q.maxRent ?? null}::int is null or rent_pcm <= ${q.maxRent ?? null})
       and (${q.minBedrooms ?? null}::int is null or bedrooms >= ${q.minBedrooms ?? null})
       and (${q.moveInBy ?? null}::date is null or available_from is null or available_from <= ${q.moveInBy ?? null})

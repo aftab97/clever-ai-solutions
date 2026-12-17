@@ -37,18 +37,54 @@ function propertySummary(p: Property) {
 }
 
 const searchProperties: ToolHandler = async ({ business }, a) => {
-  const results = await lettings.searchProperties(business.id, {
+  const q: lettings.PropertySearch = {
     area: str(a.area),
     maxRent: num(a.max_rent_pcm),
     minBedrooms: num(a.min_bedrooms),
     moveInBy: str(a.move_in_by),
     pets: bool(a.pets),
     furnished: a.furnished as "furnished" | "unfurnished" | "either" | undefined,
-  });
-  if (!results.length) {
-    return "No available properties match. Ask if they'd widen the area or budget, or offer to register them as an applicant with take_message for 'lettings'.";
+  };
+  const { outward, words } = lettings.parseArea(q.area);
+  const summary = (list: Property[]) => list.map(propertySummary);
+
+  // 1. Exactly what they asked for. A postcode district is the most specific part, so try it alone first.
+  if (outward) {
+    const exact = await lettings.searchProperties(business.id, { ...q, area: outward });
+    if (exact.length) return { properties: summary(exact), note: "Offer at most two or three, briefly." };
   }
-  return { properties: results.map(propertySummary), note: "Offer at most two or three, briefly." };
+  const asked = await lettings.searchProperties(business.id, q);
+  if (asked.length) {
+    const note = outward
+      ? `None of these is in ${outward} itself; they match the wider area. Say so, then offer at most two or three.`
+      : "Offer at most two or three, briefly.";
+    return { properties: summary(asked), note };
+  }
+
+  // 2. Nothing in that area: same requirements anywhere on our books.
+  if (q.area && (outward || words.length)) {
+    const elsewhere = await lettings.searchProperties(business.id, { ...q, area: undefined });
+    if (elsewhere.length) {
+      return {
+        properties: summary(elsewhere),
+        note: `Nothing matches in ${q.area}. These match everything else they asked for but are in other areas. Say that clearly, name the areas, and ask if they'd consider them. If not, offer to register them with take_message for 'lettings'.`,
+      };
+    }
+  }
+
+  // 3. Nothing within budget: up to 15% over, never fewer bedrooms. Only offered as "slightly over budget".
+  if (q.maxRent) {
+    const stretch = Math.round(q.maxRent * 1.15);
+    const over = await lettings.searchProperties(business.id, { ...q, area: undefined, maxRent: stretch });
+    if (over.length) {
+      return {
+        properties: summary(over),
+        note: `Nothing within ${q.maxRent} pounds a month. These are slightly over budget${q.area ? ` and may not be in ${q.area}` : ""}. Say the rent and area of each honestly and ask if they'd stretch. Never suggest the rent is negotiable. If not, offer to register them with take_message for 'lettings'.`,
+      };
+    }
+  }
+
+  return "No available properties match, even nearby or slightly over budget. Say so and offer to register them as an applicant with take_message for 'lettings' so the team can call when something comes up.";
 };
 
 const getPropertyDetails: ToolHandler = async ({ business }, a) => {
