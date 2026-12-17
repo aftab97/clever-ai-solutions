@@ -333,7 +333,10 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get<{ Params: Params }>("/businesses/:id/lettings/properties", async (req) => lettings.listProperties(req.params.id));
   app.put<{ Params: Params; Body: PropertyInput }>("/businesses/:id/lettings/properties", async (req) => {
     const p = req.body;
-    if (!p.ref || !p.address || !p.area || p.bedrooms == null || !p.rent_pcm) throw new HttpError(400, "Ref, address, area, bedrooms and rent are required");
+    if (!p.ref || !p.address || !p.area || p.bedrooms == null) throw new HttpError(400, "Ref, address, area and bedrooms are required");
+    if ((p.listing_type ?? "rent") === "sale" ? !p.price : !p.rent_pcm) {
+      throw new HttpError(400, p.listing_type === "sale" ? "An asking price is required for a sale" : "Monthly rent is required for a rental");
+    }
     return lettings.upsertProperty(req.params.id, p);
   });
   app.delete<{ Params: Params & { propertyId: string } }>("/businesses/:id/lettings/properties/:propertyId", async (req) => {

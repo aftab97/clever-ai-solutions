@@ -207,7 +207,9 @@ export interface LettingSettings {
   viewing_capacity?: number;
 }
 
-export type PropertyStatus = "available" | "let_agreed" | "withdrawn";
+export type PropertyStatus = "available" | "let_agreed" | "withdrawn" | "under_offer" | "sold_stc";
+/** 'rent' listings carry rent_pcm; 'sale' listings carry price (asking price). */
+export type ListingType = "rent" | "sale";
 export type Urgency = "emergency" | "urgent" | "routine";
 
 export interface Property {
@@ -218,7 +220,14 @@ export interface Property {
   area: string;
   postcode: string | null;
   bedrooms: number;
-  rent_pcm: number;
+  listing_type: ListingType;
+  rent_pcm: number | null;
+  /** Asking price in GBP, sales only. */
+  price: number | null;
+  /** "Guide price", "Offers over", "Offers in the region of"... sales only. */
+  price_qualifier: string | null;
+  /** Freehold, leasehold, share of freehold... sales only. */
+  tenure: string | null;
   furnished: "furnished" | "unfurnished" | "part-furnished" | null;
   available_from: string | null;
   pets_policy: string | null;
@@ -230,7 +239,13 @@ export interface Property {
   updated_at: string;
 }
 
-export type PropertyInput = Omit<Property, "id" | "business_id" | "updated_at" | "source_url"> & { source_url?: string | null };
+export type PropertyInput = Omit<Property, "id" | "business_id" | "updated_at" | "source_url" | "listing_type" | "price" | "price_qualifier" | "tenure"> & {
+  source_url?: string | null;
+  listing_type?: ListingType; // default 'rent'
+  price?: number | null;
+  price_qualifier?: string | null;
+  tenure?: string | null;
+};
 
 export interface Viewing {
   id: string;

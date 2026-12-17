@@ -13,7 +13,10 @@ function describe(r: ExtractedRecord): { title: string; detail: string } {
     const beds = d.bedrooms === 0 ? "Studio" : `${d.bedrooms} bed`;
     return {
       title: String(d.address ?? "Listing"),
-      detail: [beds, typeof d.rent_pcm === "number" ? `${gbp(d.rent_pcm)} pcm` : null, d.furnished, d.status === "let_agreed" ? "let agreed" : null, d.available_from ? `from ${d.available_from}` : null]
+      detail: (d.listing_type === "sale"
+        ? ["For sale", beds, typeof d.price === "number" ? `${d.price_qualifier ? `${d.price_qualifier} ` : ""}${gbp(d.price)}` : null, d.tenure,
+            d.status === "under_offer" ? "under offer" : d.status === "sold_stc" ? "sold STC" : null]
+        : ["To let", beds, typeof d.rent_pcm === "number" ? `${gbp(d.rent_pcm)} pcm` : null, d.furnished, d.status === "let_agreed" ? "let agreed" : null, d.available_from ? `from ${d.available_from}` : null])
         .filter(Boolean).join(" · "),
     };
   }

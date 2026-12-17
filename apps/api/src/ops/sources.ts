@@ -239,10 +239,11 @@ export async function pipelineRuns(minutes: number, limit: number, runId?: strin
 export async function listings(slug: string, limit: number): Promise<SourceResult<Record<string, unknown>>> {
   try {
     const rows = await db()<Record<string, unknown>[]>`
-      select p.ref, p.address, p.area, p.postcode, p.bedrooms, p.rent_pcm, p.status, p.furnished, p.pets_policy, p.available_from
+      select p.ref, p.listing_type, p.address, p.area, p.postcode, p.bedrooms, p.rent_pcm, p.price, p.price_qualifier, p.tenure,
+        p.status, p.furnished, p.pets_policy, p.available_from, p.source_url
       from la_properties p join businesses b on b.id = p.business_id
       where b.slug = ${slug}
-      order by p.status, p.rent_pcm limit ${limit}`;
+      order by p.listing_type, p.status, coalesce(p.rent_pcm, p.price) limit ${limit}`;
     return { ok: true, items: rows.map((r) => scrub(r, mode()) as Record<string, unknown>) };
   } catch (err) {
     return fail(err);

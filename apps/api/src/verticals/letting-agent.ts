@@ -16,20 +16,33 @@ import { bool, num, str, UNCONFIRMED_MOBILE, type CallContext, type ToolHandler,
 const settingsOf = (b: Business) => b.settings as LettingSettings;
 
 function propertySummary(p: Property) {
-  const weekly = Math.round((p.rent_pcm * 12) / 52);
-  return {
+  const common = {
     ref: p.ref,
     address: p.address,
     area: p.area,
     bedrooms: p.bedrooms === 0 ? "studio" : p.bedrooms,
-    rent_pcm_gbp: p.rent_pcm,
-    furnished: p.furnished ?? "not stated",
-    available_from: p.status !== "available" ? null : p.available_from ?? "now",
     status: p.status,
-    pets: p.pets_policy ?? "not stated",
     council_tax_band: p.council_tax_band,
     epc: p.epc,
     features: p.features,
+  };
+  if (p.listing_type === "sale") {
+    return {
+      listing_type: "for sale",
+      ...common,
+      asking_price_gbp: p.price,
+      price_qualifier: p.price_qualifier ?? "not stated",
+      tenure: p.tenure ?? "not stated",
+    };
+  }
+  const weekly = Math.round(((p.rent_pcm ?? 0) * 12) / 52);
+  return {
+    listing_type: "to let",
+    ...common,
+    rent_pcm_gbp: p.rent_pcm,
+    furnished: p.furnished ?? "not stated",
+    available_from: p.status !== "available" ? null : p.available_from ?? "now",
+    pets: p.pets_policy ?? "not stated",
     // Precomputed so the model never does arithmetic out loud.
     holding_deposit_gbp: weekly,
     security_deposit_gbp: weekly * 5,
@@ -37,14 +50,22 @@ function propertySummary(p: Property) {
 }
 
 const searchProperties: ToolHandler = async ({ business }, a) => {
+  const sale = a.listing_type === "sale";
   const q: lettings.PropertySearch = {
+    listingType: sale ? "sale" : "rent",
     area: str(a.area),
-    maxRent: num(a.max_rent_pcm),
+    maxRent: sale ? undefined : num(a.max_rent_pcm),
+    minPrice: sale ? num(a.min_price) : undefined,
+    maxPrice: sale ? num(a.max_price) : undefined,
     minBedrooms: num(a.min_bedrooms),
-    moveInBy: str(a.move_in_by),
-    pets: bool(a.pets),
-    furnished: a.furnished as "furnished" | "unfurnished" | "either" | undefined,
+    moveInBy: sale ? undefined : str(a.move_in_by),
+    pets: sale ? undefined : bool(a.pets),
+    furnished: sale ? undefined : (a.furnished as "furnished" | "unfurnished" | "either" | undefined),
   };
+  const kind = sale ? "for sale" : "to rent";
+  const register = sale
+    ? "offer to take their details with take_message for 'sales' so the team can call when something comes up"
+    : "offer to register them as an applicant with take_message for 'lettings'";
   const { outward, words } = lettings.parseArea(q.area);
   const summary = (list: Property[]) => list.map(propertySummary);
 
@@ -67,24 +88,25 @@ const searchProperties: ToolHandler = async ({ business }, a) => {
     if (elsewhere.length) {
       return {
         properties: summary(elsewhere),
-        note: `Nothing matches in ${q.area}. These match everything else they asked for but are in other areas. Say that clearly, name the areas, and ask if they'd consider them. If not, offer to register them with take_message for 'lettings'.`,
+        note: `Nothing ${kind} matches in ${q.area}. These match everything else they asked for but are in other areas. Say that clearly, name the areas, and ask if they'd consider them. If not, ${register}.`,
       };
     }
   }
 
   // 3. Nothing within budget: up to 15% over, never fewer bedrooms. Only offered as "slightly over budget".
-  if (q.maxRent) {
-    const stretch = Math.round(q.maxRent * 1.15);
-    const over = await lettings.searchProperties(business.id, { ...q, area: undefined, maxRent: stretch });
+  const budget = sale ? q.maxPrice : q.maxRent;
+  if (budget) {
+    const stretch = Math.round(budget * 1.15);
+    const over = await lettings.searchProperties(business.id, { ...q, area: undefined, ...(sale ? { maxPrice: stretch } : { maxRent: stretch }) });
     if (over.length) {
       return {
         properties: summary(over),
-        note: `Nothing within ${q.maxRent} pounds a month. These are slightly over budget${q.area ? ` and may not be in ${q.area}` : ""}. Say the rent and area of each honestly and ask if they'd stretch. Never suggest the rent is negotiable. If not, offer to register them with take_message for 'lettings'.`,
+        note: `Nothing ${kind} within ${budget} pounds${sale ? "" : " a month"}. These are slightly over budget${q.area ? ` and may not be in ${q.area}` : ""}. Say the ${sale ? "price" : "rent"} and area of each honestly and ask if they'd stretch.${sale ? "" : " Never suggest the rent is negotiable."} If not, ${register}.`,
       };
     }
   }
 
-  return "No available properties match, even nearby or slightly over budget. Say so and offer to register them as an applicant with take_message for 'lettings' so the team can call when something comes up.";
+  return `No properties ${kind} match, even nearby or slightly over budget. Say so and ${register}.`;
 };
 
 const getPropertyDetails: ToolHandler = async ({ business }, a) => {
@@ -144,6 +166,25 @@ const checkViewingAvailability: ToolHandler = async ({ business }, a) => {
   return { slots: picks, note: "Offer two of these using the spoken text. Pass slot_start exactly when booking." };
 };
 
+/** What a sales negotiator wants to know about a buyer, as one line for the viewing notes. */
+function buyerSummary(property: Property, a: Record<string, unknown>): string | null {
+  if (property.listing_type !== "sale") return null;
+  const parts: string[] = [];
+  const mip = bool(a.mortgage_in_principle);
+  if (a.cash_buyer === true) parts.push("cash buyer");
+  else if (mip === true) parts.push("has a mortgage agreement in principle");
+  else if (mip === false) parts.push("no mortgage agreement in principle yet");
+  const chain = (["nothing_to_sell", "on_market", "under_offer", "not_yet_on_market"] as const).find((x) => x === a.property_to_sell);
+  if (chain) {
+    parts.push({
+      nothing_to_sell: "nothing to sell", on_market: "own property on the market", under_offer: "own property under offer",
+      not_yet_on_market: "own property not yet on the market",
+    }[chain]);
+  }
+  if (a.first_time_buyer === true) parts.push("first-time buyer");
+  return parts.length ? `Buyer: ${parts.join(", ")}` : null;
+}
+
 const bookViewing: ToolHandler = async ({ business, callId }, a) => {
   const property = await lettings.findProperty(business.id, str(a.property_ref));
   const slotStart = str(a.slot_start);
@@ -162,9 +203,10 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
 
   // Only keep an email the caller confirmed after it was spelled back (transcription often mangles them).
   const email = bool(a.email_confirmed) === true ? str(a.email) ?? null : null;
+  const notes = [buyerSummary(property, a), str(a.notes)].filter(Boolean).join(". ") || null;
   await lettings.insertViewing({
     business_id: business.id, property_id: property.id, call_id: callId, slot_start: at.toISOString(),
-    full_name: fullName, mobile, email, notes: str(a.notes) ?? null,
+    full_name: fullName, mobile, email, notes,
   });
   const when = spokenLondon(at);
   const demo = isDemo(business);
@@ -177,7 +219,7 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
       to: email, ...message, fromName: `${business.name} (demo)`, replyTo: emailConfig().fromAddress || undefined,
     });
   }
-  await notifier.sms(business.id, business.alert_mobile, `New viewing: ${fullName} (${mobile}) for ${property.ref} ${property.address}, ${when}.`);
+  await notifier.sms(business.id, business.alert_mobile, `New ${property.listing_type === "sale" ? "sales " : ""}viewing: ${fullName} (${mobile}) for ${property.ref} ${property.address}, ${when}.`);
   const sent = texted && emailed ? "A text and an email confirmation are on their way." : texted ? "A text confirmation is on its way." : emailed ? "An email confirmation is on its way." : "";
   return {
     status: "booked",
@@ -284,10 +326,13 @@ ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 Before saying you don't have information (services, packages, products, fees, policies, anything about the agency), call search_knowledge_base with the caller's words. Only say you don't know if it returns nothing relevant, then offer to take a message.
 
 ## Who is calling
-Work out whether the caller is an applicant (wants to rent), a tenant (lives in one of our properties), a landlord, or someone else.
+The greeting asks whether they're looking to rent or to buy, are an existing tenant, or a landlord. Go by the answer:
+renting → Applicants; buying → Buyers; tenant → Tenants; landlord → Landlords. Someone selling their home → take_message for "sales" (a valuation request).
+If they name a specific property instead, don't ask: get_property_details tells you whether it's to let or for sale.
 
-## Applicants
-- Use search_properties to find matches; use get_property_details for specifics. Only state facts the tools return.
+## Applicants (renting)
+- Ask one question at a time: area, monthly budget, bedrooms, move date, pets. Then search_properties with listing_type "rent".
+- Use get_property_details for specifics. Only state facts the tools return.
 - If a property isn't on our books: say "That one isn't on our books, so it may be listed with another agent", never comment on other agents' listings, and offer similar properties we have. If nothing fits, register them with take_message for "lettings".
 - If a property is let agreed or unavailable, say so and offer up to two similar ones.
 - Viewings: check_viewing_availability, offer two slots, then collect the full name (ask them to spell the surname if you're not sure of it), the contact number (see above) and an email address for the confirmation, then book_viewing. Confirm date, time and address back.
@@ -299,6 +344,18 @@ Work out whether the caller is an applicant (wants to rent), a tenant (lives in 
   - Families with children and people who receive benefits are welcome to apply. Never discourage them.
   - Pet requests are decided by the landlord case by case: don't promise yes or no.
   - New tenancies are rolling (periodic). For detailed legal questions, say the team will go through it; no legal advice.
+
+## Buyers
+- Ask one question at a time: area, price range, bedrooms. Then search_properties with listing_type "sale".
+- Say prices naturally with the qualifier the tool gives ("offers over two hundred and fifty thousand pounds"). Tenure only if asked or relevant.
+- Viewings work the same as for rentals: check_viewing_availability, two slots, name, number, email, then book_viewing. Before booking, ask
+  (one at a time) whether they have a mortgage agreement in principle or are a cash buyer, and whether they have a property to sell.
+  Pass the answers to book_viewing. If they'd rather not say, book anyway.
+- Offers: never accept, negotiate or comment on whether an offer might be accepted, and never say what others have offered. Take the offer
+  with take_message for "sales" (high priority) and say the team will put it to the seller.
+- If a property is under offer or sold STC, say so. Under offer: they can still view and register interest. Offer similar ones.
+- Never give mortgage, legal or valuation advice. Stamp duty or mortgage questions: say the team can recommend an adviser.
+- None of the renting rules below (rent in advance, holding deposits) apply to buyers.
 
 ## Tenants: repairs
 Collect name, property address, mobile, what's wrong, when it started, whether anyone vulnerable lives there, and access details. Decide urgency, then call log_maintenance_request. Emergencies are escalated automatically when logged.
@@ -335,8 +392,8 @@ export const lettingAgent: VerticalModule = {
   buildPrompt,
   firstMessage: (b) =>
     isDemo(b)
-      ? `Hello, you've reached the demo AI receptionist set up for ${b.name}. I'm Ava, and this call may be recorded. Ask me anything you'd ask the agency: are you calling about renting a property, an existing tenancy, or as a landlord?`
-      : `Hello, you're through to ${b.name}. I'm Ava, the agency's AI assistant, and this call may be recorded so we can help you properly. Are you calling about renting a property, an existing tenancy, or as a landlord?`,
+      ? `Hello, you've reached the demo AI receptionist set up for ${b.name}. I'm Ava, and this call may be recorded. Ask me anything you'd ask the agency. Are you looking to rent or to buy, are you an existing tenant, or a landlord?`
+      : `Hello, you're through to ${b.name}. I'm Ava, the agency's AI assistant, and this call may be recorded so we can help you properly. Are you looking to rent or to buy, are you an existing tenant, or a landlord?`,
   handlers: {
     search_knowledge_base: searchKnowledgeBase,
     take_message: takeMessage,

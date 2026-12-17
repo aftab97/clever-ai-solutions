@@ -132,7 +132,7 @@ export async function startRefresh(businessId: string): Promise<PipelineRun> {
   return startCrawl(businessId, url, 25, "refresh");
 }
 
-const EXTRA_DETAIL_PAGES = 20;
+const EXTRA_DETAIL_PAGES = 30; // rentals and sales share this
 
 async function fetchAndMap(
   runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep,

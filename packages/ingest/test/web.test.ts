@@ -63,3 +63,15 @@ const cleaned = cleanListings([
 assert.deepEqual(cleaned.kept.map((r) => r.address), ["Ivy Street, Moston"]);
 assert.deepEqual(cleaned.dropped.map((d) => d.reason), ["no address", "no rent shown", "no rent shown", "price looks like a sale price, not monthly rent"]);
 console.log("✓ listings without an address or a real monthly rent are left out (no '£0 a month')");
+
+const sales = cleanListings([
+  { listing_type: "sale", address: "7 Mill Lane", price: 250000, rent_pcm: 1200 },
+  { listing_type: "sale", address: "9 Mill Lane", price: null },
+  { listing_type: "sale", address: "11 Mill Lane", price: 1500 },
+  { listing_type: "rent", address: "13 Mill Lane", rent_pcm: null, price: 275000 },
+]);
+assert.deepEqual(sales.kept.map((r) => [r.address, r.price, r.rent_pcm]), [["7 Mill Lane", 250000, null]]);
+assert.deepEqual(sales.dropped.map((d) => d.reason), ["no asking price shown", "price too low for a sale (rent marked as a sale?)", "price looks like a sale price, not monthly rent"]);
+assert.equal(isListingDetailPath("/property-for-sale/123-high-street"), true, "sales pages are followed now");
+assert.equal(isListingDetailPath("/sales/flat-2-mill-lane"), true);
+console.log("✓ sale listings need an asking price; rentals need a monthly rent");

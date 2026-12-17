@@ -3,6 +3,10 @@ import type { MaintenanceTicket, Property, PropertyInput, Viewing } from "@cas/s
 import { db } from "./client";
 
 export interface PropertySearch {
+  /** 'rent' (default) or 'sale'. maxRent applies to rentals, minPrice/maxPrice to sales. */
+  listingType?: "rent" | "sale";
+  minPrice?: number;
+  maxPrice?: number;
   area?: string;
   maxRent?: number;
   minBedrooms?: number;
@@ -32,6 +36,7 @@ export function parseArea(area?: string): { outward?: string; words: string[] } 
 
 export async function searchProperties(businessId: string, q: PropertySearch, limit = 3): Promise<Property[]> {
   const sql = db();
+  const type = q.listingType ?? "rent";
   const { outward, words } = parseArea(q.area);
   const anyArea = !outward && !words.length;
   // Postcode district: "M11 3UA", "M11" or an address ending in it. "M1" must not match "M11".
@@ -40,18 +45,20 @@ export async function searchProperties(businessId: string, q: PropertySearch, li
   const wordPatterns = words.map((w) => `%${w}%`);
   return sql<Property[]>`
     select * from la_properties
-    where business_id = ${businessId} and status = 'available'
+    where business_id = ${businessId} and status = 'available' and listing_type = ${type}
       and (${anyArea}::boolean
         or coalesce(postcode, '') ilike any(${pcPatterns}::text[])
         or address ilike any(${addrPcPatterns}::text[])
         or coalesce(area, '') ilike any(${wordPatterns}::text[])
         or address ilike any(${wordPatterns}::text[]))
-      and (${q.maxRent ?? null}::int is null or rent_pcm <= ${q.maxRent ?? null})
+      and (${type === "rent" ? q.maxRent ?? null : null}::int is null or rent_pcm <= ${q.maxRent ?? null})
+      and (${type === "sale" ? q.maxPrice ?? null : null}::int is null or price <= ${q.maxPrice ?? null})
+      and (${type === "sale" ? q.minPrice ?? null : null}::int is null or price >= ${q.minPrice ?? null})
       and (${q.minBedrooms ?? null}::int is null or bedrooms >= ${q.minBedrooms ?? null})
       and (${q.moveInBy ?? null}::date is null or available_from is null or available_from <= ${q.moveInBy ?? null})
-      and (${q.pets ?? null}::boolean is not true or coalesce(pets_policy, '') not ilike 'no%')
-      and (${q.furnished && q.furnished !== "either" ? q.furnished : null}::text is null or furnished = ${q.furnished ?? null})
-    order by rent_pcm
+      and (${type === "rent" ? q.pets ?? null : null}::boolean is not true or coalesce(pets_policy, '') not ilike 'no%')
+      and (${type === "rent" && q.furnished && q.furnished !== "either" ? q.furnished : null}::text is null or furnished = ${q.furnished ?? null})
+    order by coalesce(rent_pcm, price)
     limit ${limit}`;
 }
 
@@ -143,12 +150,14 @@ export async function listProperties(businessId: string): Promise<Property[]> {
 
 export async function upsertProperty(businessId: string, p: PropertyInput): Promise<Property> {
   const rows = await db()<Property[]>`
-    insert into la_properties (business_id, ref, address, area, postcode, bedrooms, rent_pcm, furnished, available_from,
-      pets_policy, council_tax_band, epc, features, status, source_url)
-    values (${businessId}, ${p.ref}, ${p.address}, ${p.area}, ${p.postcode}, ${p.bedrooms}, ${p.rent_pcm}, ${p.furnished},
+    insert into la_properties (business_id, ref, address, area, postcode, bedrooms, listing_type, rent_pcm, price, price_qualifier,
+      tenure, furnished, available_from, pets_policy, council_tax_band, epc, features, status, source_url)
+    values (${businessId}, ${p.ref}, ${p.address}, ${p.area}, ${p.postcode}, ${p.bedrooms}, ${p.listing_type ?? "rent"},
+      ${p.rent_pcm ?? null}, ${p.price ?? null}, ${p.price_qualifier ?? null}, ${p.tenure ?? null}, ${p.furnished},
       ${p.available_from}, ${p.pets_policy}, ${p.council_tax_band}, ${p.epc}, ${p.features}, ${p.status}, ${p.source_url ?? null})
     on conflict (business_id, ref) do update set
       address = excluded.address, area = excluded.area, postcode = excluded.postcode, bedrooms = excluded.bedrooms,
+      listing_type = excluded.listing_type, price = excluded.price, price_qualifier = excluded.price_qualifier, tenure = excluded.tenure,
       rent_pcm = excluded.rent_pcm, furnished = excluded.furnished, available_from = excluded.available_from,
       pets_policy = excluded.pets_policy, council_tax_band = excluded.council_tax_band, epc = excluded.epc,
       features = excluded.features, status = excluded.status,

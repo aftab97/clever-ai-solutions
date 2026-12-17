@@ -8,7 +8,8 @@ const money = (n: number) => `£${n.toLocaleString("en-GB")}`;
 
 export type ViewingEmailInput = {
   business: Pick<Business, "name" | "branch_name" | "address" | "phone" | "email" | "website">;
-  property: Pick<Property, "ref" | "address" | "bedrooms" | "rent_pcm" | "furnished" | "available_from">;
+  property: Pick<Property, "ref" | "address" | "bedrooms" | "rent_pcm" | "furnished" | "available_from">
+    & Partial<Pick<Property, "listing_type" | "price" | "price_qualifier" | "tenure">>;
   fullName: string;
   /** e.g. "Friday 18 December at 10:00" (London time) */
   when: string;
@@ -23,7 +24,11 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: strin
   const agency = b.name;
   const firstName = i.fullName.trim().split(/\s+/)[0] ?? i.fullName;
   const beds = p.bedrooms === 0 ? "Studio" : `${p.bedrooms} bedroom${p.bedrooms === 1 ? "" : "s"}`;
-  const weekly = Math.round((p.rent_pcm * 12) / 52);
+  const sale = p.listing_type === "sale";
+  const weekly = Math.round(((p.rent_pcm ?? 0) * 12) / 52);
+  const priceText = sale
+    ? `${p.price_qualifier ? `${p.price_qualifier} ` : ""}${money(p.price ?? 0)}`
+    : `${money(p.rent_pcm ?? 0)} pcm`;
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}`;
   const contact = [b.phone && `call ${b.phone}`, b.email && `email ${b.email}`].filter(Boolean).join(" or ");
 
@@ -32,9 +37,9 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: strin
   const rows: [string, string][] = [
     ["Property", `${esc(p.address)}<br><span style="color:#6b7280">Ref ${esc(p.ref)}</span>`],
     ["Date and time", `<strong>${esc(i.when)}</strong>`],
-    ["Rent", `${money(p.rent_pcm)} pcm`],
-    ["Type", `${beds}${p.furnished ? `, ${esc(p.furnished)}` : ""}`],
-    ...(p.available_from ? [["Available from", esc(new Date(p.available_from).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))] as [string, string]] : []),
+    [sale ? "Price" : "Rent", esc(priceText)],
+    ["Type", `${beds}${!sale && p.furnished ? `, ${esc(p.furnished)}` : ""}${sale && p.tenure ? `, ${esc(p.tenure)}` : ""}`],
+    ...(!sale && p.available_from ? [["Available from", esc(new Date(p.available_from).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))] as [string, string]] : []),
   ];
 
   const banner = i.demo
@@ -59,9 +64,12 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: strin
     </table>
     <p style="margin:20px 0 8px;font-size:15px;font-weight:bold">On the day</p>
     <ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:22px">
-      <li>A member of our lettings team will meet you at the property. Please arrive a few minutes early.</li>
+      ${sale
+        ? `<li>A member of our sales team will meet you at the property. Please arrive a few minutes early.</li>
+      <li>If you'd like to make an offer, it helps to have your mortgage agreement in principle or proof of funds ready.</li>`
+        : `<li>A member of our lettings team will meet you at the property. Please arrive a few minutes early.</li>
       <li>If you decide to apply, you'll need photo ID (passport or driving licence) for the Right to Rent check.</li>
-      <li>If you apply, the holding deposit is ${money(weekly)}: one week's rent, the most allowed under the Tenant Fees Act. There are no other fees to apply.</li>
+      <li>If you apply, the holding deposit is ${money(weekly)}: one week's rent, the most allowed under the Tenant Fees Act. There are no other fees to apply.</li>`}
     </ul>
     <p style="margin:0 0 20px;font-size:14px;line-height:22px"><a href="${mapUrl}" style="color:#1d4ed8">View on Google Maps</a></p>
     <p style="margin:0;font-size:14px;line-height:22px">${i.demo
@@ -84,11 +92,15 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: strin
     "Your viewing is booked:",
     `  Property: ${p.address} (ref ${p.ref})`,
     `  Date and time: ${i.when}`,
-    `  Rent: ${money(p.rent_pcm)} pcm`,
-    `  Type: ${beds}${p.furnished ? `, ${p.furnished}` : ""}`,
+    `  ${sale ? "Price" : "Rent"}: ${priceText}`,
+    `  Type: ${beds}${!sale && p.furnished ? `, ${p.furnished}` : ""}${sale && p.tenure ? `, ${p.tenure}` : ""}`,
     "",
-    "On the day: a member of our lettings team will meet you at the property. If you decide to apply, bring photo ID for the Right to Rent check.",
-    `Holding deposit if you apply: ${money(weekly)} (one week's rent, the most allowed under the Tenant Fees Act). No other fees to apply.`,
+    ...(sale
+      ? ["On the day: a member of our sales team will meet you at the property. If you'd like to make an offer, have your mortgage agreement in principle or proof of funds ready."]
+      : [
+          "On the day: a member of our lettings team will meet you at the property. If you decide to apply, bring photo ID for the Right to Rent check.",
+          `Holding deposit if you apply: ${money(weekly)} (one week's rent, the most allowed under the Tenant Fees Act). No other fees to apply.`,
+        ]),
     `Map: ${mapUrl}`,
     "",
     i.demo ? "As this is a demo, there's nothing to change or cancel." : `Need to change or cancel? Please ${contact || "contact us"}.`,

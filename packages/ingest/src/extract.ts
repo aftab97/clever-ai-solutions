@@ -23,25 +23,31 @@ const profileSchema = z.object({
 });
 
 const listingSchema = z.object({
+  listing_type: z.enum(["rent", "sale"]).describe("rent if it is to let (price per month/week), sale if it is for sale (one asking price)"),
   ref: z.string().nullable().describe("The agency's own reference/ID for the property, if shown"),
   address: z.string().describe("Address as shown on the page"),
   area: z.string().describe("Neighbourhood or area name"),
   postcode: z.string().nullable(),
   bedrooms: z.number().int().describe("0 for a studio"),
-  rent_pcm: z.number().int().nullable().describe("Monthly rent in GBP; convert weekly rent with × 52 ÷ 12. null if no rent is shown"),
+  rent_pcm: z.number().int().nullable().describe("Rentals only: monthly rent in GBP; convert weekly rent with × 52 ÷ 12. null for sales or if no rent is shown"),
+  price: z.number().int().nullable().describe("Sales only: asking price in GBP. null for rentals or if no price is shown (e.g. 'POA')"),
+  price_qualifier: z.string().nullable().describe("Sales only, as written: 'Guide price', 'Offers over', 'Offers in the region of', 'Fixed price'..."),
+  tenure: z.string().nullable().describe("Sales only: Freehold, Leasehold, Share of freehold... as stated"),
   furnished: z.enum(["furnished", "unfurnished", "part-furnished"]).nullable(),
   available_from: z.string().nullable().describe("YYYY-MM-DD if a date is given"),
   pets_policy: z.string().nullable(),
   council_tax_band: z.string().nullable(),
   epc: z.string().nullable().describe("EPC rating letter"),
   features: z.string().nullable().describe("Key features in one short sentence"),
-  status: z.enum(["available", "let_agreed", "withdrawn"]).describe("let_agreed if marked let agreed / under offer / let"),
+  status: z
+    .enum(["available", "let_agreed", "under_offer", "sold_stc", "withdrawn"])
+    .describe("Rentals: let_agreed if marked let agreed / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn"),
 });
 
 export type DroppedListing = { address: string; reason: string };
 
 /**
- * A listing the agent could quote must have an address and a real monthly rent. Without this, pages that
+ * A listing the agent could quote must have an address and a real price: a monthly rent (to let) or an asking price (for sale). Without this, pages that
  * show cards without prices produced "£0 a month" listings, and for-sale prices came through as rent.
  */
 export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<string, unknown>[]; dropped: DroppedListing[] } {
@@ -49,14 +55,21 @@ export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<s
   const dropped: DroppedListing[] = [];
   for (const r of rows) {
     const address = String(r.address ?? "").trim();
+    const type = r.listing_type === "sale" ? "sale" : "rent";
     const rent = typeof r.rent_pcm === "number" ? r.rent_pcm : null;
+    const price = typeof r.price === "number" ? r.price : null;
     const reason = !address ? "no address"
-      : rent === null || rent <= 0 ? "no rent shown"
-      : rent > 25000 ? "price looks like a sale price, not monthly rent"
-      : rent < 100 ? "rent too low to be monthly (weekly or per person?)"
-      : null;
+      : type === "sale"
+        ? price === null || price <= 0 ? "no asking price shown"
+          : price < 10000 ? "price too low for a sale (rent marked as a sale?)"
+          : null
+        : rent === null || rent <= 0
+          ? price !== null && price >= 10000 ? "price looks like a sale price, not monthly rent" : "no rent shown"
+          : rent > 25000 ? "price looks like a sale price, not monthly rent"
+          : rent < 100 ? "rent too low to be monthly (weekly or per person?)"
+          : null;
     if (reason) dropped.push({ address: address || "(none)", reason });
-    else kept.push({ ...r, address });
+    else kept.push({ ...r, address, listing_type: type, ...(type === "sale" ? { rent_pcm: null } : { price: null, price_qualifier: null, tenure: null }) });
   }
   return { kept, dropped };
 }
@@ -67,7 +80,7 @@ const VERTICAL_DATASETS: Record<VerticalId, { key: string; schema: z.ZodTypeAny;
     {
       key: "listings",
       schema: z.array(listingSchema),
-      instruction: "Every rental property listed on the page. Skip properties for sale. Empty if the page lists none.",
+      instruction: "Every property listed on the page, to rent or for sale, each with its listing_type. Not commercial units or land. Empty if the page lists none.",
     },
   ],
 };

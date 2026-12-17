@@ -90,9 +90,9 @@ export function urlPriority(url: string, start: string): number {
 }
 
 // One property's page: /property/12-high-st, /properties/the-residence-m1, /homes/1256, /to-let/123-flat-2.
-// Not an index (/property-search, /properties?page=2) and not a sales page.
-const DETAIL_SEGMENT = /\/(property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|flats?|apartments?)\/[^/?#]+/i;
-const NOT_DETAIL = /(search|results|for-sale|homes-for-sale|sales?\b|buy|sold|area|guide|page\/\d)/i;
+// Not an index (/property-search, /properties?page=2). Sales pages count too (since 17 Dec 2026).
+const DETAIL_SEGMENT = /\/(property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|for-?sale|sales?|buy|flats?|apartments?)\/[^/?#]+/i;
+const NOT_DETAIL = /(search|results|area-guide|guide|page\/\d|valuation)/i;
 export function isListingDetailPath(path: string): boolean {
   if (LOW_VALUE.test(path) || NOT_LISTING.test(path)) return false;
   if (DETAIL_SEGMENT.test(path) && !NOT_DETAIL.test(path)) return true;
@@ -193,7 +193,7 @@ export async function fetchPageWithBrowser(url: string): Promise<FetchResult> {
 
 export type CrawlRenderMode = "auto" | "always" | "never";
 
-const LISTING_URL = /(to-?let|to-?rent|lettings?|rentals?|propert(y|ies)|listings?|search|available|homes|flats|apartments)/i;
+const LISTING_URL = /(to-?let|to-?rent|lettings?|rentals?|for-?sale|sales|buy|propert(y|ies)|listings?|search|available|homes|flats|apartments)/i;
 // Service pages that mention "property" but aren't listings
 const NOT_LISTING = /(management|maintenance|services?|landlords?|valuation|guide|development|inventory|relocation|furniture|insurance)/i;
 const isListingPath = (path: string) => LISTING_URL.test(path) && !NOT_LISTING.test(path);

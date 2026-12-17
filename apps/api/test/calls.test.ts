@@ -188,15 +188,59 @@ try {
   assert.deepEqual(m1.properties.map((p: { ref: string }) => p.ref), ["SRCH-2"], "M1 must not match M11");
   const away = await tool("search_properties", { area: "Didsbury", min_bedrooms: 3, max_rent_pcm: 1500 });
   assert.ok(away.properties.length >= 1, JSON.stringify(away));
-  assert.match(away.note, /Nothing matches in Didsbury.*other areas/);
+  assert.match(away.note, /Nothing to rent matches in Didsbury.*other areas/);
   const stretch = await tool("search_properties", { area: "Salford", min_bedrooms: 4, max_rent_pcm: 1500 });
   assert.deepEqual(stretch.properties.map((p: { ref: string }) => p.ref), ["SRCH-3"], JSON.stringify(stretch));
   assert.match(stretch.note, /slightly over budget/);
   const nothing = await tool("search_properties", { area: "Salford", min_bedrooms: 9, max_rent_pcm: 1500 });
-  assert.match(nothing, /No available properties match/);
+  assert.match(nothing, /No properties to rent match/);
   console.log("✓ property search: postcode district first, then elsewhere on the books, then up to 15% over budget");
 } finally {
   await db()`delete from la_properties where business_id = ${business!.id} and ref like 'SRCH-%'`;
+}
+
+// Rent vs buy (17 Dec): sale listings are searched separately and never mixed with rentals.
+await db()`insert into la_properties (business_id, ref, address, area, postcode, bedrooms, listing_type, rent_pcm, price, price_qualifier, tenure, status)
+  values (${business!.id}, 'SALE-1', '7 Mill Lane, Manchester M4 6AA', 'Ancoats', 'M4 6AA', 2, 'sale', null, 250000, 'Offers over', 'Leasehold', 'available'),
+         (${business!.id}, 'SALE-2', '9 Mill Lane, Manchester M4 6AA', 'Ancoats', 'M4 6AA', 3, 'sale', null, 320000, null, 'Freehold', 'under_offer'),
+         (${business!.id}, 'LET-1', '11 Mill Lane, Manchester M4 6AA', 'Ancoats', 'M4 6AA', 2, 'rent', 1300, null, null, null, 'available')`;
+try {
+  const buy = await tool("search_properties", { listing_type: "sale", area: "Ancoats", max_price: 300000 });
+  assert.deepEqual(buy.properties.map((p: { ref: string }) => p.ref), ["SALE-1"], JSON.stringify(buy));
+  assert.equal(buy.properties[0].asking_price_gbp, 250000);
+  assert.equal(buy.properties[0].price_qualifier, "Offers over");
+  assert.equal(buy.properties[0].holding_deposit_gbp, undefined, "no rental deposits on a sale");
+  const rent = await tool("search_properties", { listing_type: "rent", area: "Ancoats" });
+  assert.deepEqual(rent.properties.map((p: { ref: string }) => p.ref), ["LET-1"], "rentals never include sales");
+  const stretchBuy = await tool("search_properties", { listing_type: "sale", area: "Ancoats", max_price: 230000 });
+  assert.match(stretchBuy.note, /slightly over budget/);
+  assert.doesNotMatch(stretchBuy.note, /a month/);
+  const none = await tool("search_properties", { listing_type: "sale", area: "Ancoats", min_bedrooms: 5 });
+  assert.match(none, /No properties for sale match.*'sales'/);
+  const details = await tool("get_property_details", { property_ref: "SALE-1" });
+  assert.equal(details.listing_type, "for sale");
+  assert.equal(details.tenure, "Leasehold");
+
+  // A buyer's viewing records their position for the sales team.
+  const slots = await tool("check_viewing_availability", { property_ref: "SALE-1", preferred_date: addDays(londonToday(), 2) });
+  const saleSlot = slots.slots?.[0]?.slot_start;
+  assert.ok(saleSlot, JSON.stringify(slots));
+  const booked = await tool("book_viewing", {
+    property_ref: "SALE-1", slot_start: saleSlot, full_name: "Test Buyer", mobile: "07700900222", mobile_confirmed: true, email_declined: true,
+    mortgage_in_principle: true, property_to_sell: "nothing_to_sell", first_time_buyer: true,
+  });
+  assert.equal(booked.status, "booked", JSON.stringify(booked));
+  const [v] = await db()<{ notes: string }[]>`select notes from la_viewings where full_name = 'Test Buyer'`;
+  assert.equal(v!.notes, "Buyer: has a mortgage agreement in principle, nothing to sell, first-time buyer");
+
+  const prompt = lettingAgent.buildPrompt(business!, new Date(), {});
+  assert.match(prompt, /## Buyers/);
+  assert.match(prompt, /never accept, negotiate or comment on whether an offer/);
+  assert.match(lettingAgent.firstMessage(business!), /rent or to buy/);
+  console.log("✓ rent vs buy: separate searches, sale prices and tenure, buyer position on the viewing, offers go to the team");
+} finally {
+  await db()`delete from la_viewings where full_name = 'Test Buyer'`;
+  await db()`delete from la_properties where business_id = ${business!.id} and ref in ('SALE-1', 'SALE-2', 'LET-1')`;
 }
 
 await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;

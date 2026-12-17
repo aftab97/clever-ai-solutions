@@ -14,22 +14,30 @@ export function ListingsTab({ business }: { business: Business }) {
   const qc = useQueryClient();
   const props = useQuery({ queryKey: ["properties", business.id], queryFn: () => api<Property[]>(`/businesses/${business.id}/lettings/properties`) });
   const [editing, setEditing] = useState<Partial<PropertyInput> | null>(null);
+  const [type, setType] = useState<"all" | "rent" | "sale">("all");
   const remove = useMutation({
     mutationFn: (id: string) => api(`/businesses/${business.id}/lettings/properties/${id}`, { method: "DELETE" }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["properties", business.id] }),
   });
-  const rows = props.data ?? [];
+  const all = props.data ?? [];
+  const rows = type === "all" ? all : all.filter((p) => (p.listing_type ?? "rent") === type);
+  const count = (t: "rent" | "sale") => all.filter((p) => (p.listing_type ?? "rent") === t && p.status === "available").length;
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
-        <p className="text-sm text-gray-500">{rows.filter((p) => p.status === "available").length} available · the agent searches these live during calls.</p>
-        <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ status: "available", furnished: "unfurnished" })}>Add listing</Button>
+      <div className="flex flex-wrap gap-3 justify-between items-center">
+        <div className="flex items-center gap-3">
+          <Select aria-label="Listing type" value={type} onChange={(e) => setType(e.target.value as typeof type)} className="w-40">
+            <option value="all">All listings</option><option value="rent">To let</option><option value="sale">For sale</option>
+          </Select>
+          <p className="text-sm text-gray-500">{count("rent")} to let and {count("sale")} for sale available · the agent searches these live during calls.</p>
+        </div>
+        <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing({ listing_type: type === "sale" ? "sale" : "rent", status: "available", furnished: type === "sale" ? null : "unfurnished" })}>Add listing</Button>
       </div>
       {props.isLoading ? <TableSkeleton /> : rows.length === 0 ? (
         <EmptyState icon={<Home className="h-12 w-12" />} title="No listings" description="Crawl the website and apply extracted listings from Review, or add one." />
       ) : (
         <Table>
-          <THead columns={["Property", "Beds", "Rent", "Available", "Status", "Details", { label: "Actions", align: "right" }]} />
+          <THead columns={["Property", "Type", "Beds", "Price", "Available", "Status", "Details", { label: "Actions", align: "right" }]} />
           <TBody>
             {rows.map((p) => {
               const s = propertyStatus(p.status);
@@ -41,11 +49,16 @@ export function ListingsTab({ business }: { business: Business }) {
                       <span className="text-xs text-gray-500">{p.ref} · {p.area}{p.source_url && " · from website"}</span>
                     </div>
                   </TD>
+                  <TD><Badge tone={p.listing_type === "sale" ? "purple" : "blue"}>{p.listing_type === "sale" ? "For sale" : "To let"}</Badge></TD>
                   <TD>{p.bedrooms === 0 ? "Studio" : p.bedrooms}</TD>
-                  <TD className="whitespace-nowrap">{gbp(p.rent_pcm)} pcm</TD>
-                  <TD>{p.available_from ? formatDay(p.available_from) : "Now"}</TD>
+                  <TD className="whitespace-nowrap">{p.listing_type === "sale"
+                    ? <>{p.price_qualifier && <span className="text-xs text-gray-500">{p.price_qualifier} </span>}{p.price != null ? gbp(p.price) : "—"}</>
+                    : <>{p.rent_pcm != null ? gbp(p.rent_pcm) : "—"} pcm</>}</TD>
+                  <TD>{p.listing_type === "sale" ? "—" : p.available_from ? formatDay(p.available_from) : "Now"}</TD>
                   <TD><Badge tone={s.tone}>{s.label}</Badge></TD>
-                  <TD className="max-w-xs text-xs">{[p.furnished, p.pets_policy, p.epc && `EPC ${p.epc}`, p.council_tax_band && `Band ${p.council_tax_band}`].filter(Boolean).join(" · ")}</TD>
+                  <TD className="max-w-xs text-xs">{(p.listing_type === "sale"
+                    ? [p.tenure, p.epc && `EPC ${p.epc}`, p.council_tax_band && `Band ${p.council_tax_band}`]
+                    : [p.furnished, p.pets_policy, p.epc && `EPC ${p.epc}`, p.council_tax_band && `Band ${p.council_tax_band}`]).filter(Boolean).join(" · ")}</TD>
                   <TD right>
                     <LinkButton onClick={() => setEditing(p)}>Edit</LinkButton>
                     <LinkButton tone="red" onClick={() => remove.mutate(p.id)}>Delete</LinkButton>
@@ -67,12 +80,16 @@ function PropertyModal({ business, value, onClose }: { business: Business; value
   const [lastValue, setLastValue] = useState<unknown>(null);
   if (value !== lastValue) { setLastValue(value); setForm(value ?? {}); }
   const set = (k: keyof PropertyInput, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+  const sale = form.listing_type === "sale";
   const save = useMutation({
     mutationFn: () => api(`/businesses/${business.id}/lettings/properties`, {
       method: "PUT",
       body: {
-        ref: form.ref, address: form.address, area: form.area, postcode: form.postcode ?? null, bedrooms: Number(form.bedrooms), rent_pcm: Number(form.rent_pcm),
-        furnished: form.furnished ?? null, available_from: form.available_from || null, pets_policy: form.pets_policy || null,
+        ref: form.ref, address: form.address, area: form.area, postcode: form.postcode ?? null, bedrooms: Number(form.bedrooms),
+        listing_type: sale ? "sale" : "rent",
+        rent_pcm: sale ? null : Number(form.rent_pcm),
+        price: sale ? Number(form.price) : null, price_qualifier: sale ? form.price_qualifier || null : null, tenure: sale ? form.tenure || null : null,
+        furnished: sale ? null : form.furnished ?? null, available_from: form.available_from || null, pets_policy: form.pets_policy || null,
         council_tax_band: form.council_tax_band || null, epc: form.epc || null, features: form.features || null, status: form.status ?? "available",
       },
     }),
@@ -87,24 +104,44 @@ function PropertyModal({ business, value, onClose }: { business: Business; value
         <ModalContent>
           {save.error && <Alert tone="red">{(save.error as Error).message}</Alert>}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <FormField label="Listing type" htmlFor="p-type">
+              <Select id="p-type" value={form.listing_type ?? "rent"} disabled={!!value?.ref}
+                onChange={(e) => { set("listing_type", e.target.value); set("status", "available"); }}>
+                <option value="rent">To let</option><option value="sale">For sale</option>
+              </Select>
+            </FormField>
             {field("ref", "Reference", { required: true, disabled: !!value?.ref })}
             {field("address", "Address", { required: true })}
             {field("area", "Area", { required: true })}
             {field("postcode", "Postcode")}
             {field("bedrooms", "Bedrooms (0 = studio)", { type: "number", min: 0, required: true })}
-            {field("rent_pcm", "Rent per month (£)", { type: "number", min: 1, required: true })}
-            <FormField label="Furnished" htmlFor="p-furn">
-              <Select id="p-furn" value={form.furnished ?? ""} onChange={(e) => set("furnished", e.target.value || null)}>
-                <option value="">Not stated</option><option value="furnished">Furnished</option><option value="part-furnished">Part-furnished</option><option value="unfurnished">Unfurnished</option>
-              </Select>
-            </FormField>
-            {field("available_from", "Available from", { type: "date" })}
-            {field("pets_policy", "Pets policy")}
+            {sale ? (
+              <>
+                {field("price", "Asking price (£)", { type: "number", min: 1000, required: true })}
+                {field("price_qualifier", "Price qualifier (e.g. Offers over)")}
+                {field("tenure", "Tenure (e.g. Leasehold)")}
+              </>
+            ) : (
+              <>
+                {field("rent_pcm", "Rent per month (£)", { type: "number", min: 1, required: true })}
+                <FormField label="Furnished" htmlFor="p-furn">
+                  <Select id="p-furn" value={form.furnished ?? ""} onChange={(e) => set("furnished", e.target.value || null)}>
+                    <option value="">Not stated</option><option value="furnished">Furnished</option><option value="part-furnished">Part-furnished</option><option value="unfurnished">Unfurnished</option>
+                  </Select>
+                </FormField>
+                {field("available_from", "Available from", { type: "date" })}
+                {field("pets_policy", "Pets policy")}
+              </>
+            )}
             {field("council_tax_band", "Council tax band")}
             {field("epc", "EPC rating")}
             <FormField label="Status" htmlFor="p-status">
               <Select id="p-status" value={form.status ?? "available"} onChange={(e) => set("status", e.target.value)}>
-                <option value="available">Available</option><option value="let_agreed">Let agreed</option><option value="withdrawn">Withdrawn</option>
+                <option value="available">Available</option>
+                {sale
+                  ? <><option value="under_offer">Under offer</option><option value="sold_stc">Sold STC</option></>
+                  : <option value="let_agreed">Let agreed</option>}
+                <option value="withdrawn">Withdrawn</option>
               </Select>
             </FormField>
           </div>

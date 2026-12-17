@@ -43,6 +43,8 @@ export const propertyStatus = map({
   available: { label: "Available", tone: "green" },
   let_agreed: { label: "Let agreed", tone: "yellow" },
   withdrawn: { label: "Withdrawn", tone: "gray" },
+  under_offer: { label: "Under offer", tone: "yellow" },
+  sold_stc: { label: "Sold STC", tone: "gray" },
 });
 
 export const numberPurpose = map({
