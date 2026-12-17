@@ -71,7 +71,29 @@ export async function discoverUrls(
   for (const link of sameSiteLinks(page)) found.add(link);
 
   const allowed = [...found].filter((u) => !disallow.some((p) => new URL(u).pathname.startsWith(p)));
-  return { urls: allowed.slice(0, maxPages), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+  const ranked = rankUrls(allowed, start);
+  return { urls: ranked.slice(0, maxPages), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+}
+
+// Crawl the pages that matter first: the start page, listings, then key info; careers and blogs last.
+const KEY_PAGE = /(about|contact|fee|charges|faq|questions|tenant|landlord|renting|lettings?|terms|complaint|opening|hours|deposit|referenc|applic|maintenance|repair|areas?)/i;
+const LOW_VALUE = /(careers?|jobs|vacanc|blog|news|privacy|cookie|sitemap|useful-links|links|testimonial|review|login|register|account|cart|basket|tag\/|category\/|author\/|page\/\d)/i;
+
+export function urlPriority(url: string, start: string): number {
+  if (url === start) return 0;
+  const path = new URL(url).pathname + new URL(url).search;
+  if (isListingPath(path) && /\d/.test(new URL(url).pathname)) return 1; // listing detail pages (usually have an id)
+  if (isListingPath(path)) return 2;                                      // listing indexes
+  if (KEY_PAGE.test(path)) return 3;
+  if (LOW_VALUE.test(path)) return 9;
+  return 5;
+}
+
+export function rankUrls(urls: string[], start: string): string[] {
+  return urls
+    .map((u, i) => ({ u, i, p: urlPriority(u, start) }))
+    .sort((a, b) => a.p - b.p || a.i - b.i)
+    .map((x) => x.u);
 }
 
 export type FetchResult =
@@ -112,7 +134,8 @@ export function parseHtml(html: string, url: string): { ok: true; title: string;
       }
     })
     .filter((l): l is string => !!l);
-  root.querySelectorAll("script, style, noscript, svg, iframe, nav, footer, header, form").forEach((el) => el.remove());
+  // Drop chrome and form controls, but never whole <form>s: ASP.NET sites wrap the entire page in one.
+  root.querySelectorAll("script, style, noscript, svg, iframe, nav, footer, header, input, select, textarea, button, option").forEach((el) => el.remove());
   const main = root.querySelector("main") ?? root.querySelector("article") ?? root.querySelector("body") ?? root;
   return { ok: true, title, text: toMarkdown(main), links };
 }
@@ -146,10 +169,16 @@ export async function fetchPageWithBrowser(url: string): Promise<FetchResult> {
 export type CrawlRenderMode = "auto" | "always" | "never";
 
 const LISTING_URL = /(to-?let|to-?rent|lettings?|rentals?|propert(y|ies)|listings?|search|available|homes|flats|apartments)/i;
+// Service pages that mention "property" but aren't listings
+const NOT_LISTING = /(management|maintenance|services?|landlords?|valuation|guide|development|inventory|relocation|furniture|insurance)/i;
+const isListingPath = (path: string) => LISTING_URL.test(path) && !NOT_LISTING.test(path);
 const PRICE = /£\s?\d[\d,]{2,}/;
 const BEDS = /\b(\d+\s*(bed|bedroom|br)s?|studio)\b/i;
 
-export const looksLikeListingUrl = (url: string) => LISTING_URL.test(new URL(url).pathname);
+export const looksLikeListingUrl = (url: string) => {
+  const u = new URL(url);
+  return isListingPath(u.pathname + u.search);
+};
 export const hasPropertySignals = (text: string) => PRICE.test(text) && BEDS.test(text);
 
 /**

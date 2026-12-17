@@ -93,3 +93,9 @@ variable "email_from" {
   type        = string
   default     = "bookings@cleveraisolutions.co.uk"
 }
+
+variable "extraction" {
+  description = "Default model for website extraction (Settings → Models in the admin console overrides it)"
+  type        = object({ provider = string, model = string })
+  default     = { provider = "openai", model = "gpt-5-nano" }
+}

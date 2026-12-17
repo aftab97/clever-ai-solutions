@@ -173,6 +173,15 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "EMBEDDINGS_PROVIDER"
         value = "openai"
       }
+      # Default model for website extraction; Settings → Models in the admin console overrides it.
+      env {
+        name  = "EXTRACTION_PROVIDER"
+        value = var.extraction.provider
+      }
+      env {
+        name  = "EXTRACTION_MODEL"
+        value = var.extraction.model
+      }
       env {
         name  = "NOTIFIER"
         value = "twilio"
