@@ -179,6 +179,30 @@ export async function twilioActivity(minutes: number, limit: number): Promise<So
   }
 }
 
+// ------------------------------------------------------------------ Notifications (texts, alert calls, emails)
+export type NotificationItem = {
+  time: string; channel: string; status: string; to: string; business: string | null; summary: string; error: string | null; providerId: string | null;
+};
+
+export async function recentNotifications(minutes: number, limit: number): Promise<SourceResult<NotificationItem>> {
+  try {
+    const rows = await db()<{ created_at: string; channel: string; status: string; to_number: string; body: string; error: string | null; provider_id: string | null; business: string | null }[]>`
+      select n.created_at, n.channel, n.status, n.to_number, n.body, n.error, n.provider_id, b.slug as business
+      from notifications n left join businesses b on b.id = n.business_id
+      where n.created_at > now() - make_interval(mins => ${minutes})
+      order by n.created_at desc limit ${limit}`;
+    return {
+      ok: true,
+      items: rows.map((r) => scrub({
+        time: new Date(r.created_at).toISOString(), channel: r.channel, status: r.status, to: r.to_number, business: r.business,
+        summary: r.body.slice(0, 300), error: r.error, providerId: r.provider_id,
+      }, mode())),
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 // ------------------------------------------------------------------ Status
 export async function status() {
   let database: Record<string, unknown>;

@@ -11,7 +11,7 @@ import { notifier } from "../notifier";
 
 const isDemo = (b: Business) => isDemoBusiness(b, config.publicDemoSlug);
 import { describeHours, isOpen, londonNowText, searchKnowledgeBase, takeMessage } from "./core";
-import { bool, num, str, type ToolHandler, type VerticalModule } from "./types";
+import { bool, num, str, type CallContext, type ToolHandler, type VerticalModule } from "./types";
 
 const settingsOf = (b: Business) => b.settings as LettingSettings;
 
@@ -106,11 +106,11 @@ const checkViewingAvailability: ToolHandler = async ({ business }, a) => {
   return { slots: picks, note: "Offer two of these using the spoken text. Pass slot_start exactly when booking." };
 };
 
-const bookViewing: ToolHandler = async ({ business, callId }, a) => {
+const bookViewing: ToolHandler = async ({ business, callId, customerNumber }, a) => {
   const property = await lettings.findProperty(business.id, str(a.property_ref));
   const slotStart = str(a.slot_start);
   const fullName = str(a.full_name);
-  const mobile = str(a.mobile);
+  const mobile = str(a.mobile) ?? customerNumber ?? undefined;
   if (!property || !slotStart || !fullName || !mobile) return "Missing property, slot, name or mobile. Ask for what's missing.";
   const at = new Date(slotStart);
   if (Number.isNaN(at.getTime())) return "That slot time isn't valid. Check availability again.";
@@ -208,8 +208,12 @@ const captureLandlordLead: ToolHandler = async ({ business, callId }, a) => {
   return { status: "captured", say: "Thanks. A lettings manager will call you back within one working day." };
 };
 
-function buildPrompt(b: Business, now: Date): string {
+/** "+447491950049" → "07491 950049" for reading back to a caller. */
+const nationalNumber = (n: string) => (n.startsWith("+44") ? `0${n.slice(3, 7)} ${n.slice(7)}` : n);
+
+function buildPrompt(b: Business, now: Date, call: CallContext = {}): string {
   const open = isOpen(b, now);
+  const callerId = call.callerNumber && /^\+?\d{7,15}$/.test(call.callerNumber) ? nationalNumber(call.callerNumber) : null;
   return `## Who you are
 You are Ava, the AI receptionist for ${b.name}${b.branch_name ? ` (${b.branch_name} branch)` : ""}, a letting and property management agency${b.address ? ` at ${b.address}` : ""}.
 ${b.description ? `About the agency: ${b.description}\n` : ""}You answer the phone when the team is busy or the office is closed.
@@ -222,7 +226,10 @@ ${b.areas.length ? `Areas covered: ${b.areas.join(", ")}.` : ""}
 - This is a phone call: one or two short sentences per reply, one question at a time.
 - Never read out long lists; offer at most two or three options.
 - Say prices naturally ("one thousand nine hundred and fifty pounds a month").
-- Read phone numbers back in groups to confirm them; spell email addresses back letter by letter before using them.
+- Read phone numbers back in groups to confirm them.
+- Spell email addresses back as capital letters separated by commas, e.g. "A, F, T, A, B, A, L, A, M, dot, W, O, R, K, at gmail dot com", so each letter is said as a letter.
+- ${callerId ? `Caller ID for this call: ${callerId}. If the caller says to use "the number I'm calling from" (or similar), use this number, read it back and confirm it.` : "The caller's number is withheld. If they say to use the number they're calling from, explain you can't see it and ask them to say it."}
+- Never make up a phone number, email or name. Only use what the caller said and confirmed, or the caller ID above.
 - If you didn't catch something, ask again. Never guess names, numbers or addresses.
 
 ## Who is calling

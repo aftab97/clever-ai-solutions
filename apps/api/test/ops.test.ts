@@ -74,7 +74,9 @@ assert.deepEqual(vapi.json(), { ok: false, error: "VAPI_API_KEY isn't set" });
 
 const all = await app.inject({ method: "GET", url: "/api/ops/all?minutes=10" });
 assert.equal(all.statusCode, 200);
-assert.deepEqual(Object.keys(all.json()).sort(), ["generatedAt", "logs", "minutes", "status", "twilio", "vapi"]);
+assert.deepEqual(Object.keys(all.json()).sort(), ["generatedAt", "logs", "minutes", "notifications", "status", "twilio", "vapi"]);
+const notes = await app.inject({ method: "GET", url: "/api/ops/notifications?minutes=60" });
+assert.equal(notes.json().ok, true, notes.body);
 console.log("✓ ops endpoints (public, fail-soft sources)");
 
 // Admin stays locked even though ops is public

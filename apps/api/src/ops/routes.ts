@@ -3,7 +3,7 @@
 // Output is redacted (see redact.ts): no transcripts, no caller numbers, no secrets.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
-import { cloudRunLogs, status, twilioActivity, vapiCalls } from "./sources";
+import { cloudRunLogs, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";
 
 const clamp = (v: unknown, min: number, max: number, dflt: number) => {
   const n = Number(v);
@@ -42,6 +42,7 @@ export async function opsRoutes(app: FastifyInstance) {
       "/api/ops/logs?minutes=60&severity=INFO&limit=200&q=text&callId=": "Cloud Run logs (app events, requests, errors), newest first",
       "/api/ops/vapi/calls?limit=20": "Vapi's record of recent calls (status, endedReason, duration, cost)",
       "/api/ops/twilio?minutes=60&limit=50": "Twilio error alerts and recent calls",
+      "/api/ops/notifications?minutes=60&limit=50": "texts, alert calls and emails we tried to send, with status and error",
     },
   }));
 
@@ -61,14 +62,18 @@ export async function opsRoutes(app: FastifyInstance) {
   app.get<{ Querystring: Query }>("/twilio", { logLevel: "warn" }, async (req) =>
     twilioActivity(clamp(req.query.minutes, 1, 1440, 60), clamp(req.query.limit, 1, 200, 50)));
 
+  app.get<{ Querystring: Query }>("/notifications", { logLevel: "warn" }, async (req) =>
+    recentNotifications(clamp(req.query.minutes, 1, 10080, 60), clamp(req.query.limit, 1, 200, 50)));
+
   app.get<{ Querystring: Query }>("/all", { logLevel: "warn" }, async (req) => {
     const minutes = clamp(req.query.minutes, 1, 1440, 30);
-    const [s, logs, vapi, twilio] = await Promise.all([
+    const [s, logs, vapi, twilio, notifications] = await Promise.all([
       status(),
       cloudRunLogs({ minutes, severity: req.query.severity ?? "DEFAULT", limit: clamp(req.query.limit, 1, 500, 150) }),
       vapiCalls(10),
       twilioActivity(minutes, 30),
+      recentNotifications(minutes, 30),
     ]);
-    return { generatedAt: new Date().toISOString(), minutes, status: s, logs, vapi, twilio };
+    return { generatedAt: new Date().toISOString(), minutes, status: s, logs, vapi, twilio, notifications };
   });
 }

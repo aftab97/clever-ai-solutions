@@ -1,5 +1,6 @@
 // Builds the transient assistant returned to Vapi on `assistant-request`: one shared template,
 // filled in per business, with only that vertical's tools.
+import type { CallContext } from "../verticals/types";
 import { getSetting } from "@cas/db";
 import { TOOL_DEFINITIONS, VERTICALS, type Business, type ModelChoice } from "@cas/shared";
 import { config } from "../config";
@@ -16,7 +17,7 @@ export async function agentModelFor(business: Business): Promise<ModelChoice> {
   return { provider: config.agent.llmProvider as ModelChoice["provider"], model: config.agent.llmModel };
 }
 
-export async function buildAssistant(business: Business, webhookUrl: string, now = new Date()) {
+export async function buildAssistant(business: Business, webhookUrl: string, now = new Date(), call: CallContext = {}) {
   const vertical = VERTICALS[business.vertical];
   const module = VERTICAL_MODULES[business.vertical];
   const tools = TOOL_DEFINITIONS.filter((t) => vertical.tools.includes(t.function.name));
@@ -29,7 +30,7 @@ export async function buildAssistant(business: Business, webhookUrl: string, now
       provider: model.provider,
       model: model.model,
       temperature: 0.3,
-      messages: [{ role: "system", content: module.buildPrompt(business, now) }],
+      messages: [{ role: "system", content: module.buildPrompt(business, now, call) }],
       tools,
     },
     ...(config.agent.voiceId ? { voice: { provider: config.agent.voiceProvider, voiceId: config.agent.voiceId } } : {}),

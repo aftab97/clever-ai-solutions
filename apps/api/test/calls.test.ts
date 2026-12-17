@@ -129,6 +129,18 @@ assert.match(emailRow[0]?.error ?? "", /EMAIL_SENDER_USER/);
 assert.equal(emailRow[0]?.to_number, "test.caller@example.com");
 console.log("✓ demo greeting, demo-marked email and text, email recorded and never claimed when not sent");
 
+// Caller ID: the prompt knows it, letters are spelled as capitals, and a booking without a mobile uses it
+const prompt = lettingAgent.buildPrompt(business!, new Date(), { callerNumber: "+447491950049" });
+assert.match(prompt, /Caller ID for this call: 07491 950049/);
+assert.match(prompt, /capital letters separated by commas/);
+assert.match(lettingAgent.buildPrompt(business!, new Date(), {}), /number is withheld/);
+const slot4 = avail.slots?.[3]?.slot_start ?? slot;
+const noMobile = await tool("book_viewing", { property_ref: "HW-1023", slot_start: slot4, full_name: "Test Caller" });
+assert.equal(noMobile.status, "booked", JSON.stringify(noMobile));
+const v = await db()`select mobile from la_viewings where full_name = 'Test Caller' order by created_at desc limit 1`;
+assert.equal(v[0]!.mobile, "+447700900123", "fell back to the caller ID passed to the tool");
+console.log("✓ caller ID known to the agent and used when the caller says 'the number I'm calling from'");
+
 await db()`delete from notifications where business_id = ${business!.id} and to_number = 'test.caller@example.com'`;
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
 await db()`delete from la_maintenance_tickets where tenant_name = 'Test Tenant'`;

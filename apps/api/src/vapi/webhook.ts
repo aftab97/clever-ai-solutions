@@ -105,7 +105,7 @@ export async function vapiRoutes(app: FastifyInstance) {
         }
         remember(message.call?.id, business.id);
         recordNumberCall(calledNumber(message), phoneNumberId(message)).catch((err) => req.log.warn({ err }, "couldn't record call on number"));
-        const assistant = await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`);
+        const assistant = await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`, new Date(), { callerNumber: customerNumber(message) });
         req.log.info({ event: "call_start", callId, business: business.slug, called: calledNumber(message), customer: customerNumber(message), phoneNumberId: phoneNumberId(message), ms: Date.now() - t0 }, `call started for ${business.slug}`);
         return { assistant };
       }

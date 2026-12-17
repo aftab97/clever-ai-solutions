@@ -93,7 +93,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           property_ref: { type: "string" },
           slot_start: { type: "string", description: "The slot_start value returned by check_viewing_availability" },
           full_name: { type: "string" },
-          mobile: { type: "string", description: "UK mobile, e.g. 07700900123" },
+          mobile: { type: "string", description: "The mobile number the caller gave and confirmed, or the caller ID if they said to use the number they're calling from. Never invent one." },
           email: { type: "string", description: "Exactly as the caller confirmed it after you spelled it back" },
           email_confirmed: { type: "boolean", description: "True only if you spelled the email back letter by letter and the caller said it's right" },
           notes: { type: "string", description: "Move date, pets, who is moving in, anything the negotiator should know" },
@@ -127,7 +127,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         type: "object",
         properties: {
           tenant_name: { type: "string" },
-          mobile: { type: "string" },
+          mobile: { type: "string", description: "As the caller gave and confirmed it, or the caller ID if they said to use the number they're calling from. Never invent one." },
           property_address: { type: "string" },
           category: {
             type: "string",
@@ -151,7 +151,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         type: "object",
         properties: {
           full_name: { type: "string" },
-          mobile: { type: "string" },
+          mobile: { type: "string", description: "As the caller gave and confirmed it, or the caller ID if they said to use the number they're calling from. Never invent one." },
           email: { type: "string", description: "Exactly as the caller confirmed it after you spelled it back" },
           email_confirmed: { type: "boolean", description: "True only if you spelled the email back and the caller said it's right" },
           property_address: { type: "string" },
@@ -175,7 +175,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
         properties: {
           for_team: { type: "string", description: "Person or team, e.g. 'property management', 'lettings', 'accounts'" },
           caller_name: { type: "string" },
-          mobile: { type: "string" },
+          mobile: { type: "string", description: "As the caller gave and confirmed it, or the caller ID if they said to use the number they're calling from. Never invent one." },
           caller_type: { type: "string", enum: ["applicant", "tenant", "landlord", "other"] },
           message: { type: "string" },
           priority: { type: "string", enum: ["high", "normal"] },
