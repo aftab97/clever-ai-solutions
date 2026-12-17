@@ -5,5 +5,5 @@ output "registry" {
 
 output "service_url" {
   description = "Cloud Run URL (admin console at /, Vapi webhook at /vapi/webhook)"
-  value       = try(google_cloud_run_v2_service.api[0].uri, "not deployed yet: push an image and set var.image")
+  value       = length(google_cloud_run_v2_service.api) > 0 ? local.public_base_url : "not deployed yet"
 }

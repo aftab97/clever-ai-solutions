@@ -16,7 +16,7 @@ variable "image" {
 }
 
 variable "public_base_url" {
-  description = "Public URL of the service (custom domain, or the Cloud Run URL after the first deploy). Used for Vapi webhook URLs."
+  description = "Custom domain for the service, if any. Empty = the Cloud Run URL. Used for Vapi webhook URLs."
   type        = string
   default     = ""
 }

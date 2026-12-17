@@ -1,62 +1,53 @@
-# Deployment (GCP + Supabase)
+# Deployment
 
-## 1. Database: Supabase
+Every push (merge) to `main` deploys automatically via GitHub Actions (`.github/workflows/ci.yml`):
 
-1. Create a project in a **London (eu-west-2)** region.
-2. In the SQL editor: `create extension if not exists vector;`
-3. Copy the connection string. Use the **direct connection** (port 5432) for migrations; the app works with
-   either the direct connection or the pooler (port 6543; prepared statements are switched off automatically).
-4. From your machine:
+1. **check**: typecheck, migrate + seed a throwaway pgvector DB, tests, build.
+2. **deploy** (after check passes):
+   - Terraform apply with the current image (keeps base infra in sync: APIs, registry, secrets, IAM).
+   - Docker build, push to Artifact Registry `europe-west2-docker.pkg.dev/<project>/cas/api:<sha>`.
+   - DB migrations against Supabase using the `DATABASE_URL_DIRECT` secret.
+   - Terraform apply with the new image → Cloud Run `cas-api`.
+   - Health check on `/api/health`; URLs in the job summary.
 
-```bash
-DATABASE_URL='postgres://…' pnpm db:migrate
-DATABASE_URL='postgres://…' pnpm db:seed                                   # optional: the Hartwell & Co demo agency
-DATABASE_URL='postgres://…' EMBEDDINGS_PROVIDER=openai OPENAI_API_KEY=… pnpm ingest:seed
-```
+Pull requests run **check** and a **Terraform plan** (job summary). Nothing deploys from a PR.
+Manual redeploy: Actions → CI/CD → Run workflow (e.g. after adding a new secret value).
 
-Supabase's free tier pauses after a week of inactivity, which would break a phone line. Use Pro for anything callers rely on.
+## Access
 
-## 2. GCP infrastructure (Terraform)
+Keyless: GitHub's OIDC token is exchanged for the `cas-deploy` service account through Workload Identity
+Federation, limited to this repository. No JSON keys anywhere. Repo variables (not secrets):
+`GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WIF_PROVIDER`, `GCP_DEPLOY_SA`, `TF_STATE_BUCKET`.
 
-```bash
-cd infra/terraform
-cp terraform.tfvars.example terraform.tfvars   # set project_id
-terraform init
-terraform apply                                # APIs, Artifact Registry, service account, secrets (empty)
-```
+Terraform state: `gs://<project>-cas-tfstate/cas` (versioned). Local runs:
+`terraform init -backend-config="bucket=<project>-cas-tfstate" -backend-config="prefix=cas"`.
 
-Add secret values (never through Terraform):
+## One-time setup
 
-```bash
-for s in DATABASE_URL ADMIN_TOKEN VAPI_WEBHOOK_TOKEN; do
-  read -rsp "$s: " v; echo; printf '%s' "$v" | gcloud secrets versions add "$s" --data-file=-
-done
-# Then any optional ones you use: VAPI_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY,
-# ANTHROPIC_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, TWILIO_BUNDLE_SID, TWILIO_ADDRESS_SID
-```
+From your own Terminal: `./scripts/setup.sh all` (check → github → bootstrap → secrets → push).
+Then, after the first deploy: `./scripts/setup.sh seed` for the fictional demo agency.
 
-List the optional secrets you've filled in `optional_secrets` in `terraform.tfvars` (Cloud Run won't start
-if it mounts a secret with no value).
+## Secrets (Secret Manager, values never in Git or Terraform state)
 
-## 3. Build and deploy
+| Secret | Needed for | Where it comes from |
+|---|---|---|
+| `DATABASE_URL` | app | Supabase → Connect → Transaction pooler (port 6543) |
+| `DATABASE_URL_DIRECT` | CI migrations, seed | Supabase → Connect → Session pooler (port 5432; IPv4, works from GitHub runners) |
+| `ADMIN_TOKEN` | admin console sign-in | generate (`g` in the script) |
+| `VAPI_WEBHOOK_TOKEN` | Vapi → our webhook | generate; paste the same value into Vapi's server auth header |
+| `OPENAI_API_KEY` | extraction + embeddings | platform.openai.com |
+| `VAPI_API_KEY` | registering numbers with Vapi | dashboard.vapi.ai |
+| `TWILIO_*` | numbers, SMS/voice alerts | console.twilio.com |
+| `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY` | only if you pick those models | |
 
-```bash
-REGISTRY=$(terraform -chdir=infra/terraform output -raw registry)
-TAG=$(date +%Y%m%d-%H%M)
-gcloud builds submit --tag "$REGISTRY/api:$TAG" .
-```
+Optional secrets are mounted only if they have a value at deploy time, so after adding one, redeploy
+(Run workflow). The first four must have values or the deploy stops with a clear error.
 
-Set `image = "<registry>/api:<tag>"` in `terraform.tfvars` and `terraform apply`. Then set
-`public_base_url` to the `service_url` output (or your custom domain) and apply again.
+## After the first deploy
 
-The service runs with min 1 instance and CPU always allocated (no cold starts on calls; background
-pipeline runs keep going). Open the service URL for the admin console and sign in with `ADMIN_TOKEN`.
+- Admin console: the service URL (sign in with `ADMIN_TOKEN`).
+- Vapi: server URL `<service_url>/vapi/webhook`, header `Authorization: Bearer <VAPI_WEBHOOK_TOKEN>`.
+- Twilio: buy UK numbers (regulatory bundle + address needed), then Numbers → Sync in the admin console.
 
-## 4. Connect telephony
-
-Follow [telephony.md](telephony.md): Sync from Twilio, then Provision a number for a business.
-
-## Optional: scheduled refresh
-
-To keep listings current, a Cloud Scheduler job can call
-`POST /api/admin/businesses/<id>/pipeline/refresh` nightly with `Authorization: Bearer <ADMIN_TOKEN>`.
+Cost note: Cloud Run keeps 1 instance warm with CPU always allocated (`min_instances = 1`), so the service
+costs money even when idle. Set `min_instances = 0` in `variables.tf` while not demoing if you prefer.

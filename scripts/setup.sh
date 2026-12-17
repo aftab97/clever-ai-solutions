@@ -1,213 +1,245 @@
 #!/usr/bin/env bash
-# Clever AI Solutions: one-stop setup from your own machine (uses YOUR signed-in gh, gcloud and terraform).
+# Clever AI Solutions: one-time setup, run from your own Terminal (uses YOUR signed-in gh and gcloud).
+# After this, every merge to main deploys automatically through GitHub Actions (.github/workflows/ci.yml).
 #
-#   ./scripts/setup.sh check      tools, accounts and project
-#   ./scripts/setup.sh github     commit any local changes, create the private GitHub repo, push
-#   ./scripts/setup.sh gcp        terraform init + plan + (after you confirm) apply the base infra
-#   ./scripts/setup.sh secrets    add secret values to Secret Manager (hidden prompts; blank = skip)
-#   ./scripts/setup.sh db         migrate (+ optionally seed) your Supabase database
-#   ./scripts/setup.sh deploy     build the image with Cloud Build, then plan + (after you confirm) deploy
-#   ./scripts/setup.sh all        the above, in order
+#   ./scripts/setup.sh check       tools, accounts, project
+#   ./scripts/setup.sh github      make sure gh can push workflows (adds the 'workflow' scope) and the repo exists
+#   ./scripts/setup.sh bootstrap   state bucket, keyless GitHub → GCP access (Workload Identity Federation),
+#                                  deploy service account, moves Terraform state to the bucket, sets repo variables
+#   ./scripts/setup.sh secrets     add secret values to Secret Manager (hidden prompts; blank = skip/keep)
+#   ./scripts/setup.sh push        push main → triggers the first deploy
+#   ./scripts/setup.sh seed        (after the first deploy) add the fictional Hartwell & Co demo agency
+#   ./scripts/setup.sh all         check, github, bootstrap, secrets, push
 #
-# A log (no secret values) is written to .setup/setup.log.
+# Safe to re-run: every step checks what already exists. A log (no secret values) goes to .setup/setup.log.
 
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TF="$ROOT/infra/terraform"
-LOG_DIR="$ROOT/.setup"
-LOG="$LOG_DIR/setup.log"
-mkdir -p "$LOG_DIR"
-exec > >(tee -a "$LOG") 2>&1
+mkdir -p "$ROOT/.setup"
+exec > >(tee -a "$ROOT/.setup/setup.log") 2>&1
 
-REPO_NAME="${REPO_NAME:-clever-ai-solutions}"
 REGION="${REGION:-europe-west2}"
-REQUIRED_SECRETS=(DATABASE_URL ADMIN_TOKEN VAPI_WEBHOOK_TOKEN)
+POOL="github"
+DEPLOY_SA_NAME="cas-deploy"
+REQUIRED_SECRETS=(DATABASE_URL DATABASE_URL_DIRECT ADMIN_TOKEN VAPI_WEBHOOK_TOKEN)
 OPTIONAL_SECRETS=(VAPI_API_KEY OPENAI_API_KEY GOOGLE_GENERATIVE_AI_API_KEY ANTHROPIC_API_KEY TWILIO_ACCOUNT_SID TWILIO_AUTH_TOKEN TWILIO_FROM_NUMBER TWILIO_BUNDLE_SID TWILIO_ADDRESS_SID)
 
 bold() { printf '\n\033[1m== %s\033[0m  (%s)\n' "$1" "$(date '+%H:%M:%S')"; }
 ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; }
+die() { fail "$1"; exit 1; }
 confirm() { local a; read -r -p "  $1 [y/N] " a </dev/tty; [[ "$a" =~ ^[Yy]$ ]]; }
 have() { command -v "$1" >/dev/null 2>&1; }
+
+repo_slug() { git -C "$ROOT" remote get-url origin 2>/dev/null | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##'; }
 
 project_id() {
   local p
   p="$(gcloud config get-value project 2>/dev/null)"
   if [[ -z "$p" || "$p" == "(unset)" ]]; then
-    read -r -p "  GCP project id to use: " p </dev/tty
+    read -r -p "  GCP project id: " p </dev/tty
     gcloud config set project "$p" >/dev/null
   fi
   echo "$p"
 }
+
+secret_has_value() { [[ -n "$(gcloud secrets versions list "$1" --project "$2" --filter='state=ENABLED' --limit=1 --format='value(name)' 2>/dev/null)" ]]; }
 
 # ------------------------------------------------------------------ check
 cmd_check() {
   bold "Tools"
   local missing=0
   for t in git gh gcloud terraform node pnpm; do
-    if have "$t"; then ok "$t $("$t" --version 2>/dev/null | head -1)"; else fail "$t not installed"; missing=1; fi
+    if have "$t"; then ok "$t: $("$t" --version 2>/dev/null | head -1)"; else fail "$t not installed"; missing=1; fi
   done
-  [[ $missing -eq 1 ]] && warn "Install missing tools with Homebrew, e.g.: brew install gh google-cloud-sdk hashicorp/tap/terraform pnpm"
+  [[ $missing -eq 1 ]] && warn "Install with Homebrew: brew install gh google-cloud-sdk hashicorp/tap/terraform pnpm"
 
   bold "Accounts"
-  if have gh; then gh auth status 2>&1 | sed 's/^/  /' | head -4; fi
+  have gh && gh auth status 2>&1 | sed 's/^/  /' | head -6
   if have gcloud; then
     ok "gcloud account: $(gcloud config get-value account 2>/dev/null)"
     ok "gcloud project: $(gcloud config get-value project 2>/dev/null)"
-    if gcloud auth application-default print-access-token >/dev/null 2>&1; then ok "Application Default Credentials set (Terraform can authenticate)"
-    else warn "No Application Default Credentials. Run: gcloud auth application-default login"; fi
+    gcloud auth application-default print-access-token >/dev/null 2>&1 && ok "Application Default Credentials set" \
+      || warn "No Application Default Credentials: run gcloud auth application-default login"
   fi
-
   bold "Repo"
-  ( cd "$ROOT" && git log --oneline -1 | sed 's/^/  /' && git remote -v | sed 's/^/  /' )
+  ok "origin: $(repo_slug)"
+  git -C "$ROOT" log --oneline -1 | sed 's/^/  /'
 }
 
 # ------------------------------------------------------------------ github
 cmd_github() {
   bold "GitHub"
-  have gh || { fail "gh not installed"; return 1; }
-  cd "$ROOT"
-  grep -q '^.setup/' .gitignore || printf '\n# local setup logs\n.setup/\n' >> .gitignore
-  git add -A
-  if ! git diff --cached --quiet; then git commit -qm "Add setup script" && ok "committed local changes"; fi
-  if git remote get-url origin >/dev/null 2>&1; then
-    ok "remote origin exists: $(git remote get-url origin)"
-    git push -u origin main && ok "pushed"
-  else
-    local owner
-    owner="$(gh api user --jq .login)"
-    if gh repo view "$owner/$REPO_NAME" >/dev/null 2>&1; then
-      warn "$owner/$REPO_NAME already exists; adding it as origin"
-      git remote add origin "https://github.com/$owner/$REPO_NAME.git"
-      git push -u origin main && ok "pushed"
-    else
-      gh repo create "$owner/$REPO_NAME" --private --source . --remote origin --push \
-        --description "Multi-tenant AI phone receptionist (Vapi, Fastify, Cloud Run, pgvector)" && ok "created private repo $owner/$REPO_NAME and pushed"
-    fi
+  have gh || die "gh not installed"
+  local slug owner login
+  slug="$(repo_slug)"; [[ -n "$slug" ]] || die "no origin remote"
+  owner="${slug%%/*}"
+  login="$(gh api user --jq .login 2>/dev/null)"
+  [[ -n "$login" ]] || die "gh isn't signed in: run gh auth login"
+  if [[ "$login" != "$owner" ]]; then
+    warn "gh is signed in as '$login' but the repo belongs to '$owner'."
+    warn "Run: gh auth login (choose GitHub.com, sign in as $owner), then re-run this step."
+    return 1
   fi
+  ok "gh signed in as $login"
+
+  if gh auth status 2>&1 | grep -q "'workflow'"; then
+    ok "token has the 'workflow' scope"
+  else
+    warn "Token is missing the 'workflow' scope (needed to push .github/workflows)."
+    echo "  Next: gh opens a device code. In the browser, CHECK THE AVATAR TOP-RIGHT IS $owner before approving."
+    gh auth refresh -h github.com -s workflow </dev/tty
+    gh auth status 2>&1 | grep -q "'workflow'" && ok "workflow scope added" || die "still no workflow scope; re-run this step"
+  fi
+
+  if gh repo view "$slug" >/dev/null 2>&1; then ok "repo $slug exists"
+  else gh repo create "$slug" --private && ok "created private repo $slug"; fi
 }
 
-# ------------------------------------------------------------------ terraform helpers
-write_tfvars() {
-  local project="$1" image="${2:-}" url="${3:-}"
-  local optional=()
-  for s in "${OPTIONAL_SECRETS[@]}"; do
-    if [[ -n "$(gcloud secrets versions list "$s" --limit=1 --format='value(name)' 2>/dev/null)" ]]; then optional+=("\"$s\""); fi
+# ------------------------------------------------------------------ bootstrap
+cmd_bootstrap() {
+  bold "Bootstrap: GitHub → GCP (keyless) and Terraform state"
+  have gcloud && have terraform && have gh || die "need gcloud, terraform and gh"
+  local project number slug bucket sa provider
+  project="$(project_id)"
+  number="$(gcloud projects describe "$project" --format='value(projectNumber)')" || die "can't read project $project"
+  slug="$(repo_slug)"
+  bucket="$project-cas-tfstate"
+  sa="$DEPLOY_SA_NAME@$project.iam.gserviceaccount.com"
+  provider="projects/$number/locations/global/workloadIdentityPools/$POOL/providers/$POOL"
+  ok "project $project ($number), region $REGION, repo $slug"
+
+  echo "  enabling APIs (can take a minute)"
+  gcloud services enable iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
+    cloudresourcemanager.googleapis.com serviceusage.googleapis.com storage.googleapis.com \
+    run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com --project "$project" \
+    && ok "APIs enabled" || die "couldn't enable APIs (is billing on for this project?)"
+
+  # State bucket
+  if gcloud storage buckets describe "gs://$bucket" >/dev/null 2>&1; then ok "state bucket gs://$bucket exists"
+  else
+    gcloud storage buckets create "gs://$bucket" --project "$project" --location "$REGION" \
+      --uniform-bucket-level-access --public-access-prevention >/dev/null && ok "created gs://$bucket" || die "bucket create failed"
+  fi
+  gcloud storage buckets update "gs://$bucket" --versioning >/dev/null && ok "bucket versioning on (state history kept)"
+
+  # Deploy service account (used only by GitHub Actions)
+  if gcloud iam service-accounts describe "$sa" --project "$project" >/dev/null 2>&1; then ok "deploy SA $sa exists"
+  else
+    gcloud iam service-accounts create "$DEPLOY_SA_NAME" --project "$project" --display-name "GitHub Actions deploy" >/dev/null \
+      && ok "created $sa" || die "SA create failed"
+  fi
+  for role in roles/run.admin roles/artifactregistry.admin roles/secretmanager.admin roles/iam.serviceAccountAdmin \
+              roles/iam.serviceAccountUser roles/serviceusage.serviceUsageAdmin roles/browser; do
+    gcloud projects add-iam-policy-binding "$project" --member "serviceAccount:$sa" --role "$role" --condition=None >/dev/null \
+      || die "couldn't grant $role"
   done
-  {
-    echo "project_id = \"$project\""
-    echo "region     = \"$REGION\""
-    [[ -n "$image" ]] && echo "image      = \"$image\""
-    [[ -n "$url" ]] && echo "public_base_url = \"$url\""
-    echo "optional_secrets = [$(IFS=,; echo "${optional[*]}")]"
-  } > "$TF/terraform.tfvars"
-  ok "wrote infra/terraform/terraform.tfvars"
-  sed 's/^/    /' "$TF/terraform.tfvars"
-}
+  ok "deploy SA roles granted"
+  gcloud storage buckets add-iam-policy-binding "gs://$bucket" --member "serviceAccount:$sa" --role roles/storage.objectAdmin >/dev/null \
+    && ok "deploy SA can read/write state"
 
-current_image() { grep -E '^image' "$TF/terraform.tfvars" 2>/dev/null | sed -E 's/.*"(.*)".*/\1/'; }
-current_url() { grep -E '^public_base_url' "$TF/terraform.tfvars" 2>/dev/null | sed -E 's/.*"(.*)".*/\1/'; }
-
-tf_plan_apply() {
-  ( cd "$TF" && terraform init -input=false -upgrade >/dev/null && ok "terraform init" ) || { fail "terraform init failed"; return 1; }
-  ( cd "$TF" && terraform plan -input=false -out=tfplan ) || { fail "terraform plan failed"; return 1; }
-  if confirm "Apply this plan? It creates or changes billable GCP resources."; then
-    ( cd "$TF" && terraform apply -input=false tfplan ) && ok "applied" || { fail "terraform apply failed"; return 1; }
+  # Workload Identity Federation: only this repo can use the deploy SA
+  if gcloud iam workload-identity-pools describe "$POOL" --project "$project" --location global >/dev/null 2>&1; then ok "identity pool exists"
   else
-    warn "skipped apply"
+    gcloud iam workload-identity-pools create "$POOL" --project "$project" --location global --display-name "GitHub Actions" >/dev/null \
+      && ok "created identity pool" || die "pool create failed"
   fi
-}
+  if gcloud iam workload-identity-pools providers describe "$POOL" --project "$project" --location global --workload-identity-pool "$POOL" >/dev/null 2>&1; then
+    ok "OIDC provider exists"
+  else
+    gcloud iam workload-identity-pools providers create-oidc "$POOL" --project "$project" --location global \
+      --workload-identity-pool "$POOL" --display-name "GitHub" \
+      --issuer-uri "https://token.actions.githubusercontent.com" \
+      --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+      --attribute-condition "assertion.repository=='$slug'" >/dev/null && ok "created OIDC provider (limited to $slug)" || die "provider create failed"
+  fi
+  gcloud iam service-accounts add-iam-policy-binding "$sa" --project "$project" --role roles/iam.workloadIdentityUser \
+    --member "principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/$POOL/attribute.repository/$slug" >/dev/null \
+    && ok "GitHub repo $slug can act as the deploy SA"
 
-# ------------------------------------------------------------------ gcp
-cmd_gcp() {
-  bold "GCP base infrastructure"
-  have terraform && have gcloud || { fail "need terraform and gcloud"; return 1; }
-  gcloud auth application-default print-access-token >/dev/null 2>&1 || { fail "run: gcloud auth application-default login"; return 1; }
-  local project; project="$(project_id)"
-  ok "project: $project, region: $REGION"
-  write_tfvars "$project" "$(current_image)" "$(current_url)"
-  tf_plan_apply
+  # Terraform state → bucket (moves your existing local state, if any)
+  echo "  moving Terraform state to gs://$bucket"
+  ( cd "$TF" && terraform init -input=false -migrate-state -force-copy \
+      -backend-config="bucket=$bucket" -backend-config="prefix=cas" >/dev/null ) && ok "Terraform state now in gs://$bucket/cas" || die "terraform init failed"
+  if [[ -f "$TF/terraform.tfstate" ]]; then
+    mv "$TF/terraform.tfstate" "$TF/terraform.tfstate.local-backup" && ok "old local state kept as terraform.tfstate.local-backup"
+  fi
+
+  # Repo variables (not secrets: nothing here grants access by itself)
+  gh variable set GCP_PROJECT_ID --repo "$slug" --body "$project" >/dev/null
+  gh variable set GCP_REGION --repo "$slug" --body "$REGION" >/dev/null
+  gh variable set GCP_WIF_PROVIDER --repo "$slug" --body "$provider" >/dev/null
+  gh variable set GCP_DEPLOY_SA --repo "$slug" --body "$sa" >/dev/null
+  gh variable set TF_STATE_BUCKET --repo "$slug" --body "$bucket" >/dev/null
+  ok "repo variables set on $slug"
 }
 
 # ------------------------------------------------------------------ secrets
 cmd_secrets() {
   bold "Secret Manager"
   local project; project="$(project_id)"
-  echo "  Values are typed here (hidden) and sent straight to Secret Manager; they're not logged or saved in files."
-  echo "  Leave blank to skip. ADMIN_TOKEN and VAPI_WEBHOOK_TOKEN: press g to generate a random one."
+  echo "  Values are typed here (hidden) and go straight to Secret Manager. They're not logged or saved in files."
+  echo "  Blank = skip (or keep the existing value). For ADMIN_TOKEN / VAPI_WEBHOOK_TOKEN type g to generate one."
+  echo "  DATABASE_URL        = Supabase 'Transaction pooler' string (port 6543), used by the app."
+  echo "  DATABASE_URL_DIRECT = Supabase 'Session pooler' string (port 5432), used by CI for migrations."
   for s in "${REQUIRED_SECRETS[@]}" "${OPTIONAL_SECRETS[@]}"; do
-    local has=""
-    [[ -n "$(gcloud secrets versions list "$s" --project "$project" --limit=1 --format='value(name)' 2>/dev/null)" ]] && has=" (has a value; blank keeps it)"
-    local v
-    read -r -s -p "  $s$has: " v </dev/tty; echo
+    if ! gcloud secrets describe "$s" --project "$project" >/dev/null 2>&1; then
+      gcloud secrets create "$s" --project "$project" --replication-policy user-managed --locations "$REGION" >/dev/null \
+        && ok "created secret $s"
+    fi
+    local note="" v
+    secret_has_value "$s" "$project" && note=" (has a value)"
+    read -r -s -p "  $s$note: " v </dev/tty; echo
     if [[ "$v" == "g" && ( "$s" == "ADMIN_TOKEN" || "$s" == "VAPI_WEBHOOK_TOKEN" ) ]]; then
       v="$(openssl rand -hex 32)"
-      echo "    generated. Copy it now if you need it (shown once): $( [[ "$s" == "ADMIN_TOKEN" ]] && echo "$v" || echo "(stored; read later with: gcloud secrets versions access latest --secret $s)")" > /dev/tty
+      echo "    generated. Read it any time with: gcloud secrets versions access latest --secret $s" >/dev/tty
     fi
     if [[ -n "$v" ]]; then
-      printf '%s' "$v" | gcloud secrets versions add "$s" --project "$project" --data-file=- >/dev/null 2>&1 && ok "$s saved" || fail "$s: couldn't save (has 'gcp' run created the secret?)"
+      printf '%s' "$v" | gcloud secrets versions add "$s" --project "$project" --data-file=- >/dev/null 2>&1 \
+        && ok "$s saved" || fail "$s: couldn't save"
     fi
   done
   for s in "${REQUIRED_SECRETS[@]}"; do
-    [[ -z "$(gcloud secrets versions list "$s" --project "$project" --limit=1 --format='value(name)' 2>/dev/null)" ]] && warn "$s still has no value (required to deploy)"
+    secret_has_value "$s" "$project" || warn "$s still has no value (the deploy will stop until it has one)"
   done
 }
 
-# ------------------------------------------------------------------ db
-cmd_db() {
-  bold "Database (Supabase)"
-  have pnpm || { fail "pnpm not installed"; return 1; }
+# ------------------------------------------------------------------ push
+cmd_push() {
+  bold "Push → first deploy"
   cd "$ROOT"
-  pnpm install --frozen-lockfile >/dev/null && ok "dependencies installed"
-  local url
-  read -r -s -p "  Supabase DIRECT connection string (port 5432; hidden): " url </dev/tty; echo
-  [[ -z "$url" ]] && { warn "skipped"; return 0; }
-  DATABASE_URL="$url" NODE_ENV=production pnpm db:migrate && ok "migrated"
-  if confirm "Seed the fictional Hartwell & Co demo agency (public demo line)?"; then
-    DATABASE_URL="$url" NODE_ENV=production pnpm db:seed && ok "seeded"
-    if [[ -n "${OPENAI_API_KEY:-}" ]]; then
-      DATABASE_URL="$url" NODE_ENV=production EMBEDDINGS_PROVIDER=openai pnpm ingest:seed && ok "demo knowledge base embedded"
-    else
-      warn "Set OPENAI_API_KEY in this shell and re-run 'db' to embed the demo knowledge base (or approve it from the admin UI later)"
-    fi
-  fi
+  grep -q '^  deploy:' .github/workflows/ci.yml 2>/dev/null \
+    || die ".github/workflows/ci.yml is still the old one (no deploy job). Save the new ci.yml over it first."
+  git add -A
+  if ! git diff --cached --quiet; then git commit -qm "CI/CD: deploy to Cloud Run on merge to main" && ok "committed local changes"; fi
+  git push -u origin main && ok "pushed main"
+  have gh && { sleep 5; gh run list --limit 1 2>/dev/null | sed 's/^/  /'; echo "  Watch it: gh run watch"; }
 }
 
-# ------------------------------------------------------------------ deploy
-cmd_deploy() {
-  bold "Build and deploy"
-  local project; project="$(project_id)"
-  for s in "${REQUIRED_SECRETS[@]}"; do
-    [[ -z "$(gcloud secrets versions list "$s" --project "$project" --limit=1 --format='value(name)' 2>/dev/null)" ]] && { fail "$s has no value. Run: ./scripts/setup.sh secrets"; return 1; }
-  done
-  local registry="$REGION-docker.pkg.dev/$project/cas"
-  local image="$registry/api:$(date +%Y%m%d-%H%M%S)"
-  echo "  building $image with Cloud Build (takes a few minutes)"
-  ( cd "$ROOT" && gcloud builds submit --project "$project" --region "$REGION" --tag "$image" . ) || { fail "build failed (see Cloud Build logs link above)"; return 1; }
-  ok "image built"
-  write_tfvars "$project" "$image" "$(current_url)"
-  tf_plan_apply || return 1
-  local url; url="$(cd "$TF" && terraform output -raw service_url 2>/dev/null)"
-  if [[ "$url" == https://* && "$url" != "$(current_url)" ]]; then
-    ok "service URL: $url"
-    write_tfvars "$project" "$image" "$url"
-    echo "  Setting PUBLIC_BASE_URL to the service URL (needed for Vapi webhooks)."
-    tf_plan_apply
+# ------------------------------------------------------------------ seed
+cmd_seed() {
+  bold "Seed the demo agency (Hartwell & Co, fictional)"
+  local project url key; project="$(project_id)"
+  url="$(gcloud secrets versions access latest --secret DATABASE_URL_DIRECT --project "$project" 2>/dev/null)" || die "DATABASE_URL_DIRECT has no value"
+  cd "$ROOT" && pnpm install --frozen-lockfile >/dev/null && ok "dependencies installed"
+  DATABASE_URL="$url" NODE_ENV=production pnpm db:seed && ok "demo agency seeded"
+  if key="$(gcloud secrets versions access latest --secret OPENAI_API_KEY --project "$project" 2>/dev/null)" && [[ -n "$key" ]]; then
+    DATABASE_URL="$url" OPENAI_API_KEY="$key" EMBEDDINGS_PROVIDER=openai NODE_ENV=production pnpm ingest:seed && ok "demo knowledge base embedded"
+  else
+    warn "No OPENAI_API_KEY in Secret Manager: knowledge base not embedded (add it, then re-run seed)"
   fi
-  [[ "$url" == https://* ]] && curl -fsS "$url/api/health" >/dev/null && ok "health check passed: $url/api/health"
-  echo "  Admin console: $url  (sign in with ADMIN_TOKEN)"
-  echo "  Vapi webhook:  $url/vapi/webhook"
 }
 
 case "${1:-help}" in
   check) cmd_check ;;
   github) cmd_github ;;
-  gcp) cmd_gcp ;;
+  bootstrap) cmd_bootstrap ;;
   secrets) cmd_secrets ;;
-  db) cmd_db ;;
-  deploy) cmd_deploy ;;
-  all) cmd_check && cmd_github && cmd_gcp && cmd_secrets && cmd_db && cmd_deploy ;;
-  *) sed -n '2,13p' "$0" ;;
+  push) cmd_push ;;
+  seed) cmd_seed ;;
+  all) cmd_check && cmd_github && cmd_bootstrap && cmd_secrets && cmd_push ;;
+  *) sed -n '2,15p' "$0" ;;
 esac

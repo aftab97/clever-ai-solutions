@@ -1,9 +1,31 @@
-name: CI
+name: CI/CD
+
+# Every push to main: check → Terraform (base) → build + push image → DB migrations → Terraform (new image) → health check.
+# Pull requests: check + a Terraform plan in the job summary. Nothing is deployed from a PR.
+# GCP access is keyless (Workload Identity Federation), set up once by `./scripts/setup.sh bootstrap`,
+# which also sets the repo variables used below.
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGION: ${{ vars.GCP_REGION }}
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  TF_DIR: infra/terraform
+  TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+  TF_VAR_region: ${{ vars.GCP_REGION }}
+  TF_IN_AUTOMATION: "true"
 
 jobs:
   check:
@@ -32,3 +54,110 @@ jobs:
       - run: pnpm db:migrate && pnpm db:seed && pnpm ingest:seed
       - run: pnpm test
       - run: pnpm build
+
+  plan:
+    if: github.event_name == 'pull_request' && vars.GCP_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Terraform inputs
+        run: ./scripts/ci/tf-env.sh >> "$GITHUB_ENV"
+      - name: Terraform plan
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="prefix=cas"
+          terraform plan -input=false -no-color -lock=false -var "image=$CURRENT_IMAGE" | tee plan.txt
+          { echo '### Terraform plan'; echo '```'; tail -c 60000 plan.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check repo variables
+        run: |
+          for v in GCP_PROJECT_ID GCP_REGION GCP_WIF_PROVIDER GCP_DEPLOY_SA TF_STATE_BUCKET; do
+            [ -n "$(eval echo \${$v})" ] || { echo "::error::Repo variable $v is not set. Run ./scripts/setup.sh bootstrap"; exit 1; }
+          done
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION }}
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Check required secrets have values
+        run: |
+          for s in DATABASE_URL ADMIN_TOKEN VAPI_WEBHOOK_TOKEN DATABASE_URL_DIRECT; do
+            if [ -z "$(gcloud secrets versions list "$s" --project "$PROJECT_ID" --filter='state=ENABLED' --limit=1 --format='value(name)' 2>/dev/null)" ]; then
+              echo "::error::Secret $s has no value. Run ./scripts/setup.sh secrets"; exit 1
+            fi
+          done
+
+      - name: Terraform inputs
+        run: ./scripts/ci/tf-env.sh >> "$GITHUB_ENV"
+
+      - name: Terraform init
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="prefix=cas"
+
+      - name: Terraform apply (base infrastructure, current image)
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform apply -input=false -auto-approve -var "image=$CURRENT_IMAGE"
+
+      - name: Build and push image
+        run: |
+          IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/cas/api:${GITHUB_SHA::12}"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Database migrations
+        run: |
+          pnpm install --frozen-lockfile
+          DB_URL="$(gcloud secrets versions access latest --secret=DATABASE_URL_DIRECT --project "$PROJECT_ID")"
+          echo "::add-mask::$DB_URL"
+          DATABASE_URL="$DB_URL" pnpm db:migrate
+
+      - name: Terraform apply (deploy new image)
+        working-directory: ${{ env.TF_DIR }}
+        run: terraform apply -input=false -auto-approve -var "image=$IMAGE"
+
+      - name: Health check
+        working-directory: ${{ env.TF_DIR }}
+        run: |
+          URL="$(terraform output -raw service_url)"
+          for i in $(seq 1 12); do
+            if curl -fsS "$URL/api/health"; then
+              echo; { echo "### Deployed"; echo "- Admin console: $URL"; echo "- Vapi webhook: $URL/vapi/webhook"; echo "- Image: \`$IMAGE\`"; } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Health check failed at $URL/api/health"; exit 1

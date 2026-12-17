@@ -23,7 +23,13 @@ locals {
   # Mounted into the service: the required three plus whichever optional ones you've given a value
   # (Cloud Run refuses to start if a mounted secret has no version).
   mounted_secrets = distinct(concat(["DATABASE_URL", "ADMIN_TOKEN", "VAPI_WEBHOOK_TOKEN"], var.optional_secrets))
+
+  # Cloud Run's deterministic URL (https://SERVICE-PROJECT_NUMBER.REGION.run.app) unless a custom domain is set,
+  # so Vapi webhook URLs are right on the very first deploy.
+  public_base_url = var.public_base_url != "" ? var.public_base_url : "https://cas-api-${data.google_project.this.number}.${var.region}.run.app"
 }
+
+data "google_project" "this" {}
 
 resource "google_project_service" "apis" {
   for_each           = toset(local.services)
@@ -94,7 +100,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "PUBLIC_BASE_URL"
-        value = var.public_base_url
+        value = local.public_base_url
       }
       env {
         name  = "PUBLIC_DEMO_TENANT_SLUG"

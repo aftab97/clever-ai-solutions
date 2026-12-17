@@ -49,25 +49,42 @@ pnpm typecheck && pnpm test && pnpm build
 
 Verified in the build sandbox: typecheck (all packages), tests (3), build, webhook smoke tests, admin API, local crawl, production bundle. **Never tested for real**: Vapi, Twilio, LLM/embedding calls, Terraform, Docker/Cloud Build. Expect first-run fixes there.
 
-## Your job now: run the setup
+## Deployment: CI/CD on merge to main
 
-Use `./scripts/setup.sh <step>` (or run the equivalent commands yourself if a step needs fixing):
+Every push/merge to `main` deploys via GitHub Actions (`.github/workflows/ci.yml`): check → Terraform (base) →
+build + push image → DB migrations → Terraform (new image) → health check. PRs get check + Terraform plan. No approval gate (Aftab's choice).
+GCP access is keyless (Workload Identity Federation, SA `cas-deploy`), Terraform state in `gs://<project>-cas-tfstate/cas`.
+GCP project: `aftab-bill-processing-dev`, region `europe-west2`. Full details: `docs/deployment.md`.
 
-1. `check`: tools (git, gh, gcloud, terraform, node, pnpm) and auth. If missing: `gh auth login`, `gcloud auth login`, `gcloud auth application-default login`, `brew install …`.
-2. `github`: commits local changes, creates **private** repo `clever-ai-solutions` under Aftab's account, pushes `main`.
-3. `gcp`: writes `infra/terraform/terraform.tfvars`, `terraform init` + `plan`, applies only after confirmation.
-4. `secrets`: Aftab types values into hidden prompts; they go straight to Secret Manager. Required: `DATABASE_URL` (Supabase **pooled**, port 6543), `ADMIN_TOKEN`, `VAPI_WEBHOOK_TOKEN`. Optional: `VAPI_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `TWILIO_BUNDLE_SID`, `TWILIO_ADDRESS_SID`.
-5. `db`: migrate Supabase using the **direct** connection (port 5432); optional demo seed.
-6. `deploy`: Cloud Build image → terraform plan/apply with the image → set `public_base_url` to the service URL → re-apply → health check.
+One-time setup (Aftab runs it in his Terminal): `./scripts/setup.sh all` = check → github (adds the gh `workflow`
+scope; must be signed in as the repo owner) → bootstrap (bucket, WIF, deploy SA, migrates the existing local
+state to GCS, sets repo variables) → secrets (hidden prompts) → push. After the first deploy: `./scripts/setup.sh seed`.
 
-After deploy: in Vapi, the webhook URL is `<service_url>/vapi/webhook` with `Authorization: Bearer <VAPI_WEBHOOK_TOKEN>`. Buy/import Twilio UK numbers, then use Numbers → Sync in the admin UI to register them with Vapi.
+Secrets: required `DATABASE_URL` (Supabase transaction pooler, 6543), `DATABASE_URL_DIRECT` (Supabase session
+pooler, 5432, used by CI migrations), `ADMIN_TOKEN`, `VAPI_WEBHOOK_TOKEN`. Optional: `VAPI_API_KEY`, `OPENAI_API_KEY`,
+`GOOGLE_GENERATIVE_AI_API_KEY`, `ANTHROPIC_API_KEY`, `TWILIO_*`. Optional ones are mounted only if they have a value
+at deploy time → redeploy (Actions → Run workflow) after adding one.
 
-Optional improvements worth suggesting (don't just do them): GCS backend for Terraform state; CI deploy from GitHub Actions via Workload Identity Federation.
+After deploy: Vapi server URL `<service_url>/vapi/webhook` with `Authorization: Bearer <VAPI_WEBHOOK_TOKEN>`.
+Buy/import Twilio UK numbers, then Numbers → Sync in the admin UI.
+
+## Debugging (run these yourself; Aftab's gcloud/gh are signed in)
+
+```
+gh run list --limit 5                    # recent CI/CD runs
+gh run view <id> --log-failed            # why a deploy failed
+gcloud run services logs read cas-api --region europe-west2 --limit 200
+gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="cas-api" AND severity>=ERROR' --limit 50 --freshness 1d
+gcloud run services describe cas-api --region europe-west2   # current image, env, secrets mounted
+curl -s "$(cd infra/terraform && terraform output -raw service_url)/api/health"
+```
+
+Logs can contain caller phone numbers and call content: summarise what matters, don't paste whole logs into files that get committed.
 
 ## Rules
 
-- **Ask before anything billable or irreversible**: `terraform apply`, Cloud Build/deploy, buying phone numbers, deleting GCP resources or data. Show the plan first.
+- Changes ship by merging to `main` (auto-deploys). Ask before anything else billable or irreversible: buying phone numbers, deleting GCP resources or data, manual `terraform apply`/`destroy`.
 - **Never ask Aftab to paste secrets into chat**, never echo them, never write them to files other than his local `.env`. Never commit `.env`, `terraform.tfvars` or state.
 - Don't delete business data on number changes (see decisions).
 - Keep the repo private unless told otherwise.
-- If a step fails, read `.setup/setup.log`, fix the cause in code/config, commit, and re-run that step.
+- If a setup step fails, read `.setup/setup.log`; if a deploy fails, read the Actions run (`gh run view --log-failed`). Fix the cause, commit, push.

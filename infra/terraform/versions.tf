@@ -7,11 +7,10 @@ terraform {
     }
   }
 
-  # Recommended: keep state in a GCS bucket you create once by hand.
-  # backend "gcs" {
-  #   bucket = "YOUR-PROJECT-tfstate"
-  #   prefix = "clever-ai-solutions"
-  # }
+  # State lives in a GCS bucket created by `./scripts/setup.sh bootstrap`.
+  # Partial config: bucket and prefix are passed at init, e.g.
+  #   terraform init -backend-config="bucket=PROJECT-cas-tfstate" -backend-config="prefix=cas"
+  backend "gcs" {}
 }
 
 provider "google" {
