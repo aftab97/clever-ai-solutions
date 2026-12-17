@@ -24,7 +24,7 @@ export function parseArea(area?: string): { outward?: string; words: string[] } 
   if (!area?.trim()) return { words: [] };
   const text = area.toLowerCase().replace(/[^a-z0-9 ]+/g, " ");
   const pc = text.match(POSTCODE);
-  const outward = pc ? pc[1].toUpperCase() : undefined;
+  const outward = pc?.[1] ? pc[1].toUpperCase() : undefined;
   const rest = pc ? text.replace(pc[0], " ") : text;
   const words = rest.split(/\s+/).filter((w) => w.length >= 3 && !/\d/.test(w) && !AREA_IGNORED.has(w));
   return { outward, words: [...new Set(words)] };
