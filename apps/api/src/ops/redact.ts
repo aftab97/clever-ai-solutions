@@ -22,6 +22,8 @@ const SECRET_RULES: Rule[] = [
   [/Bearer\s+\S+/gi, "Bearer [redacted]"],
   [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, "[redacted-key]"],
   [/\b[a-f0-9]{32,}\b/g, "[redacted-token]"],
+  // Twilio account / API key SIDs (AC… / SK… + 32 hex): \b above doesn't match inside them. Keep a short prefix.
+  [/\b(AC|SK)([a-f0-9]{4})[a-f0-9]{28}\b/g, "$1$2…"],
 ];
 
 const PERSONAL_RULES: Rule[] = [

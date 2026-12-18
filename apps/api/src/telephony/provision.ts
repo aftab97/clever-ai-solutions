@@ -17,14 +17,40 @@ function requireTwilio() {
   }
 }
 
-async function twilioGet<T>(path: string): Promise<T> {
+type TwilioErrorBody = { code?: number; message?: string; more_info?: string };
+
+/** Account SIDs in Twilio messages → "AC35a1…" (they end up in the UI and logs). */
+const maskSids = (s: string) => s.replace(/\b(AC|PN)([a-f0-9]{4})[a-f0-9]{28}\b/g, "$1$2…");
+
+/**
+ * Turn a Twilio error response into a PipelineError with a message that says what to do.
+ * `context` says whether money could have been spent, so the UI never leaves that in doubt.
+ */
+export function twilioError(status: number, body: TwilioErrorBody, context: "search" | "purchase" | "other" = "other"): PipelineError {
+  const raw = maskSids(body.message ?? `HTTP ${status}`);
+  const nothingBought = context === "search" ? " No number was bought." : context === "purchase" ? " Twilio refused the purchase, so nothing was bought." : "";
+  const details = { httpStatus: status, twilioCode: body.code, twilioMessage: raw };
+  if (body.code === 20003 && /not active|suspended|closed/i.test(body.message ?? "")) {
+    // Twilio answers every request this way once the account is suspended (e.g. the balance ran out) or closed.
+    return new PipelineError("twilio_account_inactive",
+      `Twilio account is suspended or not active (usually the balance ran out). Top up or reactivate it at console.twilio.com/billing, then try again.${nothingBought}`,
+      false, details);
+  }
+  if (status === 401 || body.code === 20003) {
+    return new PipelineError("auth_failed", `Twilio rejected the Account SID / Auth Token on the server (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN).${nothingBought}`, false, details);
+  }
+  return new PipelineError(`twilio_${status}`, `Twilio: ${raw}${body.code ? ` (error ${body.code})` : ""}.${nothingBought}`,
+    context !== "purchase" && (status >= 500 || status === 429), details);
+}
+
+async function twilioGet<T>(path: string, context: "search" | "other" = "other"): Promise<T> {
   requireTwilio();
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/${path}`, {
     headers: { authorization: twilioAuth() },
     signal: AbortSignal.timeout(20000),
   });
-  const body = (await res.json()) as T & { message?: string };
-  if (!res.ok) throw new PipelineError(`twilio_${res.status}`, `Twilio: ${body.message ?? res.statusText}`, res.status >= 500 || res.status === 429);
+  const body = (await res.json().catch(() => ({}))) as T & TwilioErrorBody;
+  if (!res.ok) throw twilioError(res.status, body, context);
   return body;
 }
 
@@ -155,17 +181,30 @@ export async function buyUkNumber(areaCode?: string): Promise<{ number: string; 
   // start with the area code (20 → +4420…, London). "020" and "+4420" are accepted too.
   const code = areaCode?.replace(/\D/g, "").replace(/^44/, "").replace(/^0/, "") ?? "";
   const query = new URLSearchParams({ VoiceEnabled: "true", PageSize: "50", ...(code ? { Contains: code } : {}) });
-  const available = await twilioGet<{ available_phone_numbers: { phone_number: string }[] }>(`AvailablePhoneNumbers/GB/Local.json?${query}`);
+  const available = await twilioGet<{ available_phone_numbers: { phone_number: string }[] }>(`AvailablePhoneNumbers/GB/Local.json?${query}`, "search");
   const pick = available.available_phone_numbers.map((n) => n.phone_number).find((n) => !code || n.startsWith(`+44${code}`));
   if (!pick) throw new PipelineError("none_available", code ? `No UK local numbers starting 0${code} available right now. Try again later or another area code.` : "No UK local numbers available", true);
 
-  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/IncomingPhoneNumbers.json`, {
-    method: "POST",
-    headers: { authorization: twilioAuth(), "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ PhoneNumber: pick, BundleSid: bundleSid, AddressSid: addressSid }),
-  });
-  const body = (await res.json()) as { sid?: string; phone_number?: string; message?: string };
-  if (!res.ok || !body.sid) throw new PipelineError(`twilio_${res.status}`, `Twilio: ${body.message ?? res.statusText}`, false);
-  await upsertSyncedNumber(body.phone_number!, body.sid, null);
-  return { number: body.phone_number!, sid: body.sid };
+  // The purchase is never retried automatically. If we can't read Twilio's answer, the number may or may not have
+  // been bought, so say so rather than inviting a second (double-charging) attempt.
+  let res: Response;
+  let body: { sid?: string; phone_number?: string } & TwilioErrorBody;
+  try {
+    res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${config.twilio.accountSid}/IncomingPhoneNumbers.json`, {
+      method: "POST",
+      headers: { authorization: twilioAuth(), "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ PhoneNumber: pick, BundleSid: bundleSid, AddressSid: addressSid }),
+      signal: AbortSignal.timeout(60000),
+    });
+    body = (await res.json().catch(() => ({}))) as typeof body;
+  } catch {
+    throw new PipelineError("purchase_unknown",
+      `No answer from Twilio while buying ${pick}; it may or may not have been bought. Click Sync from Twilio (or check console.twilio.com) before buying again.`, false);
+  }
+  if (!res.ok) throw twilioError(res.status, body, "purchase");
+  if (!body.sid || !body.phone_number) {
+    throw new PipelineError("purchase_unknown", `Twilio accepted the purchase of ${pick} but returned no number details. Click Sync from Twilio before buying again.`, false);
+  }
+  await upsertSyncedNumber(body.phone_number, body.sid, null);
+  return { number: body.phone_number, sid: body.sid };
 }
