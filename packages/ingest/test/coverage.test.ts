@@ -166,3 +166,13 @@ console.log("✓ blog /page/N archives aren't results pagination; 'Bedrooms' lab
   assert.equal(sameStreetLevelListing({ ...flat, address: "12 Reed Close, Farnworth" }, "12 Reed Close", 3, 950), true);
   console.log("✓ applying street-only listings: same street, different flats stay separate");
 }
+
+{
+  const { department } = await import("../src/runner");
+  assert.equal(department("https://x.co.uk/search?buyorrent=buy"), "sale");
+  assert.equal(department("https://x.co.uk/property-to-rent?page=2"), "rent");
+  assert.equal(department("https://x.co.uk/properties?page=2"), "any");
+  assert.match(parseHtml(`<html><body><main><div><img src="/img/status-let.png"><p>2 bed flat on King Street, Knutsford, £1,100 pcm</p></div></main></body></html>`, "https://x.co.uk/lettings").text, /\[Status: let\]/);
+  assert.equal(isJunkPage("https://x.co.uk/saved-properties"), true);
+  console.log("✓ results departments, status from badge image file names, saved-properties pages skipped");
+}

@@ -43,7 +43,7 @@ const listingSchema = z.object({
   features: z.string().nullable().describe("Key features in one short sentence"),
   status: z
     .enum(["available", "let_agreed", "under_offer", "sold_stc", "withdrawn"])
-    .describe("Read the badge or label next to this property, including '[Status: …]' markers. Rentals: let_agreed if marked let agreed / let STC / agreement signed / application pending / holding deposit taken / reserved / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn. available only if nothing says otherwise"),
+    .describe("Read the badge or label next to this property, including '[Status: …]' markers. Rentals: let_agreed if marked let agreed / let STC / agreement signed / application pending / holding deposit taken / reserved / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed. withdrawn if withdrawn, or if it is a completed sale shown as just 'Sold' (no STC) in a sold-properties section or archive. available only if nothing says otherwise"),
 });
 
 export type DroppedListing = { address: string; reason: string };

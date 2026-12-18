@@ -131,7 +131,7 @@ const LOW_VALUE = /(careers?|jobs|vacanc|blog|news|privacy|cookie|sitemap|useful
  * a property's photo/floorplan/map sub-pages, and SEO pages generated per postcode or town
  * ("/estate-agents-in-bl9", "/property-for-sale-in-whitefield"), which used up the whole budget on some sites.
  */
-const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/author\/|\/category\/|\/tag\/|sample-page|track-?order|checkout|wishlist|my-?orders|google-?reviews?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
+const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/author\/|\/category\/|\/tag\/|sample-page|track-?order|checkout|wishlist|my-?orders|google-?reviews?|saved-?(properties|searches)|shortlist|favourites|calculators?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
 const TRANSLATION = /^\/(fr|es|de|it|pt|pl|ro|ru|ar|ur|hi|zh|zh-cn|zh-hans|zh-hant|ja|ko|tr|nl)(\/|$)/i;
 const SEO_AREA_PAGE = /\/[a-z-]*(agents?|lettings?|letting|propert(y|ies)|homes?|houses?|flats?|apartments?|rent(als?)?|sale)[a-z-]*-(in|near|around)-[a-z0-9-]+\/?$|\/[a-z-]+-[a-z]{1,2}\d{1,2}[a-z]?\/?$/i;
 
@@ -260,7 +260,7 @@ export type Pager = "load_more" | "postback" | null;
 
 const STATUS_WORDS = /\b(let agreed|let stc|let subject to contract|agreement signed|under offer|sold stc|sold subject to contract|sale agreed|sold|reserved|withdrawn|let)\b/i;
 const STATUS_ONLY = new RegExp(`^\\s*${STATUS_WORDS.source}\\s*!?\\s*$`, "i");
-const STATUS_CLASS = /(let-?agreed|let-?stc|under-?offer|sold-?stc|sstc|sale-?agreed|\bsold\b|reserved|withdrawn)/i;
+const STATUS_CLASS = /(status-let\b|let-?agreed|let-?stc|under-?offer|sold-?stc|sstc|sale-?agreed|\bsold\b|reserved|withdrawn)/i;
 
 /** Cloudflare "email protection" replaces addresses with a hex blob; decode it back. */
 export function decodeCfEmail(hex: string): string | null {
@@ -316,9 +316,12 @@ export function parseHtml(html: string, url: string): { ok: true; title: string;
 
   // Status badges drawn with a CSS class or an image ("ribbon let-agreed", <img alt="Sold STC">): write them as text
   // so extraction sees them. Without this, every listing came through as available.
-  for (const img of root.querySelectorAll("img[alt]")) {
+  for (const img of root.querySelectorAll("img")) {
     const alt = img.getAttribute("alt") ?? "";
-    if (STATUS_ONLY.test(alt)) img.replaceWith(`<span>[Status: ${alt.trim()}]</span>`);
+    const src = img.getAttribute("src") ?? "";
+    const fromSrc = src.match(/(?:status|badge|banner|ribbon)[-_]?((?:let|sold|under)[-_]?(?:agreed|stc|offer)?|sstc|reserved)\b/i)?.[1];
+    if (!STATUS_ONLY.test(alt) && fromSrc) img.replaceWith(`<span>[Status: ${fromSrc.replace(/[-_]/g, " ")}]</span>`);
+    else if (STATUS_ONLY.test(alt)) img.replaceWith(`<span>[Status: ${alt.trim()}]</span>`);
   }
   for (const el of root.querySelectorAll("[class]")) {
     const cls = el.getAttribute("class") ?? "";
