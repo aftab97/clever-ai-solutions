@@ -123,7 +123,11 @@ async function renderOnce(url: string, timeoutMs: number, http1: boolean): Promi
     // click through and keep each page's HTML.
     const extraHtml: string[] = [];
     for (let i = 0; i < MAX_POSTBACK_PAGES && Date.now() - t0 < RESULTS_BUDGET_MS; i++) {
-      const next = page.locator("a[href*='__doPostBack']").filter({ hasText: /^\s*(next|›|»|>)\s*$/i }).first();
+      // "Next" as text, or an icon-only link marked by rel/id/class/aria-label/title.
+      const next = page.locator([
+        "a[href*='__doPostBack'][rel=next]", "a[href*='__doPostBack'][id*='next' i]", "a[href*='__doPostBack'][class*='next' i]",
+        "a[href*='__doPostBack'][aria-label*='next' i]", "a[href*='__doPostBack'][title*='next' i]",
+      ].join(", ")).or(page.locator("a[href*='__doPostBack']").filter({ hasText: /^\s*(next|›|»|>)\s*$/i })).first();
       if (!(await next.isVisible().catch(() => false))) break;
       const before = await page.content();
       await Promise.all([page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {}), next.click({ timeout: 5_000 })]).catch(() => {});

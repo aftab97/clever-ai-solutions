@@ -23,7 +23,7 @@ import { mapToChecklist } from "./mapper";
 import { approveDocument } from "./pipeline";
 import {
   type CrawlRenderMode, discoverUrls, fetchPageWithBrowser, fetchPageWithRetry, hasPropertySignals, isJunkPage, isListingDetailPath,
-  isPaginationOf, isSeoAreaPage, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
+  isPaginationOf, isSeoAreaPage, JUNK_TITLE, looksLikeSpam, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
 } from "./web";
 
 /** Per crawl run: how many times the site answered 429 (too many requests). */
@@ -229,6 +229,8 @@ async function fetchAndMap(
       ...(renderNote ? { note: renderNote } : {}),
     };
     if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length, ...how } };
+    if (JUNK_TITLE.test(page.title)) return { status: "skipped" as const, output: { reason: "Privacy, cookie, careers or login page", title: page.title, ...how } };
+    if (looksLikeSpam(page.text)) return { status: "skipped" as const, output: { reason: "Looks like spam injected into the site (it may be hacked): not saved", title: page.title, ...how } };
     if (NOT_FOUND_TITLE.test(page.title)) return { status: "skipped" as const, output: { reason: "The site shows a 'page not found' page here", title: page.title, ...how } };
 
     const existing = await getDocumentBySourceUrl(businessId, url);

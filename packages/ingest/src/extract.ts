@@ -43,7 +43,7 @@ const listingSchema = z.object({
   features: z.string().nullable().describe("Key features in one short sentence"),
   status: z
     .enum(["available", "let_agreed", "under_offer", "sold_stc", "withdrawn"])
-    .describe("Read the badge or label next to this property, including '[Status: …]' markers. Rentals: let_agreed if marked let agreed / let STC / agreement signed / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn. available only if nothing says otherwise"),
+    .describe("Read the badge or label next to this property, including '[Status: …]' markers. Rentals: let_agreed if marked let agreed / let STC / agreement signed / application pending / holding deposit taken / reserved / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn. available only if nothing says otherwise"),
 });
 
 export type DroppedListing = { address: string; reason: string };
@@ -107,7 +107,7 @@ const VERTICAL_DATASETS: Record<VerticalId, { key: string; schema: z.ZodTypeAny;
     {
       key: "listings",
       schema: z.array(listingSchema),
-      instruction: "Every property listed on the page, to rent or for sale, each with its listing_type. Not commercial units or land. Empty if the page lists none.",
+      instruction: "Every residential property listed on the page, to rent or for sale, each with its listing_type. Not commercial units (shops, offices, industrial), land or parking. Not properties in 'similar properties' / 'you may also like' panels on a property's own page. Empty if the page lists none.",
     },
   ],
 };

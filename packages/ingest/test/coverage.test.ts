@@ -126,3 +126,15 @@ assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, lis
 assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", bedrooms: 2, price: 350000, listing_type: "sale" }), false);
 assert.equal(sameListing({ address: "Dane Road", price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", price: 350000, listing_type: "sale" }), false);
 console.log("✓ street-only addresses merge only when price and bedrooms both match");
+
+{
+  const { looksLikeSpam, JUNK_TITLE } = await import("../src/web");
+  assert.equal(looksLikeSpam("Situs slot gacor maxwin terpercaya, slot online gacor hari ini"), true);
+  assert.equal(looksLikeSpam("Independent letting agent in Oldham with a casino nearby"), false);
+  assert.equal(JUNK_TITLE.test("Privacy Policy – Searz"), true);
+  assert.equal(JUNK_TITLE.test("Landlord fees and charges"), false);
+  assert.equal(isJunkPage("https://x.co.uk/?taxonomy=property-type&term=flat"), true);
+  const iconPager = parseHtml(`<html><body><main><p>£950 pcm 2 bed flat in Royton, available now with parking and garden.</p><a id="ctl00_pager_next" href="javascript:__doPostBack('ctl00$pager$next','')"><i class="fa fa-chevron-right"></i></a></main></body></html>`, "https://x.co.uk/properties.aspx");
+  assert.equal(iconPager.pager, "postback");
+  console.log("✓ spam pages, junk titles and WordPress query pages skipped; icon-only postback Next recognised");
+}

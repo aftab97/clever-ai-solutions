@@ -132,10 +132,19 @@ const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/jobs?\b|vacanc|login|log-in|s
 const TRANSLATION = /^\/(fr|es|de|it|pt|pl|ro|ru|ar|ur|hi|zh|zh-cn|zh-hans|zh-hant|ja|ko|tr|nl)(\/|$)/i;
 const SEO_AREA_PAGE = /\/[a-z-]*(agents?|lettings?|letting|propert(y|ies)|homes?|houses?|flats?|apartments?|rent(als?)?|sale)[a-z-]*-(in|near|around)-[a-z0-9-]+\/?$|\/[a-z-]+-[a-z]{1,2}\d{1,2}[a-z]?\/?$/i;
 
+/** Page titles that give junk away when the URL doesn't (WordPress "?page_id=3", "?taxonomy=…"). */
+export const JUNK_TITLE = /^(privacy|cookie|gdpr|terms of (use|website)|website terms|careers?|jobs|vacancies|log ?in|sign ?in|my account|anti.money laundering)\b|\b(privacy (policy|notice)|cookie (policy|notice))\b/i;
+
+/** Spam injected into hacked sites and shown to crawlers (one agency's site served a slot-gambling page). */
+export function looksLikeSpam(text: string): boolean {
+  const hits = text.match(/\b(slot ?gacor|gacor|togel|judi|maxwin|situs|casino online|slot online|bandar|sbobet|pragmatic play|viagra|cialis)\b/gi);
+  return (hits?.length ?? 0) >= 3;
+}
+
 /** Is this a page to leave out of the crawl entirely? */
 export function isJunkPage(url: string): boolean {
   const u = new URL(url);
-  return JUNK_PATH.test(u.pathname) || TRANSLATION.test(u.pathname);
+  return JUNK_PATH.test(u.pathname) || TRANSLATION.test(u.pathname) || /[?&](taxonomy|tag|cat|author|feed|replytocom|s)=/i.test(u.search);
 }
 
 /** SEO landing page generated per area or postcode (crawled only if nothing better is left). */
@@ -283,7 +292,8 @@ export function parseHtml(html: string, url: string): { ok: true; title: string;
     })
     .filter((l): l is string => !!l);
 
-  const pager: Pager = root.querySelectorAll("a[href^='javascript:__doPostBack'], a[href*='__doPostBack']").some((a) => /^(next|›|»|>|\d+)$/i.test(a.text.trim()))
+  const pager: Pager = root.querySelectorAll("a[href*='__doPostBack']").some((a) =>
+    /^(next|›|»|>|\d+)$/i.test(a.text.trim()) || /next/i.test(`${a.getAttribute("rel") ?? ""} ${a.getAttribute("id") ?? ""} ${a.getAttribute("class") ?? ""} ${a.getAttribute("aria-label") ?? ""} ${a.getAttribute("title") ?? ""}`))
     ? "postback"
     : root.querySelectorAll("button, a, input[type=button], input[type=submit]").some((b) =>
         /^(load|show|view|see) more( properties| results| listings)?$/i.test((b.text || b.getAttribute("value") || "").trim()))
