@@ -1,8 +1,6 @@
-// Email templates. Table layout and inline styles so they render the same in Gmail, Outlook and Apple Mail.
-import type { Business, Property } from "@cas/shared";
-
-const esc = (s: string | number | null | undefined) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+// Email content. Every email goes through renderEmail (email-layout.ts) for the shared look, contact and disclaimer.
+import { COMPANY, type Business, type Property } from "@cas/shared";
+import { bullets, details, esc, heading, link, para, renderEmail, type Email } from "./email-layout";
 
 const money = (n: number) => `£${n.toLocaleString("en-GB")}`;
 
@@ -19,7 +17,7 @@ export type ViewingEmailInput = {
 export const DEMO_NOTICE = (agency: string) =>
   `This booking was made with an AI receptionist demo that Clever AI Solutions set up for ${agency}. ${agency} has not received it and no viewing has been arranged.`;
 
-export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: string; html: string; text: string } {
+export function viewingConfirmationEmail(i: ViewingEmailInput): Email {
   const { business: b, property: p } = i;
   const agency = b.name;
   const firstName = i.fullName.trim().split(/\s+/)[0] ?? i.fullName;
@@ -31,84 +29,68 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): { subject: strin
     : `${money(p.rent_pcm ?? 0)} pcm`;
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.address)}`;
   const contact = [b.phone && `call ${b.phone}`, b.email && `email ${b.email}`].filter(Boolean).join(" or ");
+  const type = `${beds}${!sale && p.furnished ? `, ${p.furnished}` : ""}${sale && p.tenure ? `, ${p.tenure}` : ""}`;
 
-  const subject = `${i.demo ? "[DEMO] " : ""}Viewing confirmed: ${p.address}, ${i.when}`;
+  return renderEmail({
+    subject: `${i.demo ? "[DEMO] " : ""}Viewing confirmed: ${p.address}, ${i.when}`,
+    preheader: `${p.address}, ${i.when}`,
+    eyebrow: `${agency}${b.branch_name ? ` · ${b.branch_name}` : ""}`,
+    title: "Your viewing is booked",
+    demo: i.demo,
+    demoNote: DEMO_NOTICE(agency),
+    salesContact: i.demo,
+    body: [
+      para(`Dear ${firstName},`),
+      para("Thank you for your interest. Here are the details:"),
+      details([
+        { label: "Property", value: `${p.address} (ref ${p.ref})`, htmlValue: `${esc(p.address)}<br><span style="color:#5B6573">Ref ${esc(p.ref)}</span>` },
+        { label: "Date and time", value: i.when, htmlValue: `<strong>${esc(i.when)}</strong>` },
+        { label: sale ? "Price" : "Rent", value: priceText },
+        { label: "Type", value: type },
+        ...(!sale && p.available_from
+          ? [{ label: "Available from", value: new Date(p.available_from).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) }]
+          : []),
+      ]),
+      heading("On the day"),
+      bullets(sale
+        ? [
+            "A member of our sales team will meet you at the property. Please arrive a few minutes early.",
+            "If you'd like to make an offer, it helps to have your mortgage agreement in principle or proof of funds ready.",
+          ]
+        : [
+            "A member of our lettings team will meet you at the property. Please arrive a few minutes early.",
+            "If you decide to apply, you'll need photo ID (passport or driving licence) for the Right to Rent check.",
+            `If you apply, the holding deposit is ${money(weekly)}: one week's rent, the most allowed under the Tenant Fees Act. There are no other fees to apply.`,
+          ]),
+      link("View on Google Maps", mapUrl),
+      para(i.demo ? "As this is a demo, there's nothing to change or cancel." : `Need to change or cancel? Please ${contact || "contact us"} as soon as you can.`),
+    ],
+    footerLines: [agency, b.address ?? "", b.phone ?? "", b.website ?? ""],
+  });
+}
 
-  const rows: [string, string][] = [
-    ["Property", `${esc(p.address)}<br><span style="color:#6b7280">Ref ${esc(p.ref)}</span>`],
-    ["Date and time", `<strong>${esc(i.when)}</strong>`],
-    [sale ? "Price" : "Rent", esc(priceText)],
-    ["Type", `${beds}${!sale && p.furnished ? `, ${esc(p.furnished)}` : ""}${sale && p.tenure ? `, ${esc(p.tenure)}` : ""}`],
-    ...(!sale && p.available_from ? [["Available from", esc(new Date(p.available_from).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }))] as [string, string]] : []),
-  ];
+/** Workspace delegation check (admin → POST /email/test). */
+export function testEmail(from: string): Email {
+  return renderEmail({
+    subject: `${COMPANY.name}: test email`,
+    title: "Test email",
+    body: [para(`This is a test email from ${from}.`), para("If you can read it, booking confirmations will send.")],
+    salesContact: false,
+  });
+}
 
-  const banner = i.demo
-    ? `<tr><td style="background:#fef3c7;border:1px solid #f59e0b;border-radius:6px;padding:12px 16px;color:#92400e;font-size:14px;line-height:20px">
-         <strong>DEMO ONLY.</strong> ${esc(DEMO_NOTICE(agency))}</td></tr><tr><td style="height:16px"></td></tr>`
-    : "";
-
-  const html = `<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 0">
-<tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;font-family:Arial,Helvetica,sans-serif;color:#111827">
-  ${banner}
-  <tr><td style="background:#1d4ed8;border-radius:8px 8px 0 0;padding:20px 24px;color:#ffffff">
-    <div style="font-size:18px;font-weight:bold">${esc(agency)}${b.branch_name ? ` <span style="font-weight:normal">· ${esc(b.branch_name)}</span>` : ""}</div>
-    <div style="font-size:14px;opacity:.9;margin-top:4px">Viewing confirmation</div>
-  </td></tr>
-  <tr><td style="background:#ffffff;padding:24px;border-left:1px solid #e5e7eb;border-right:1px solid #e5e7eb">
-    <p style="margin:0 0 16px;font-size:15px;line-height:22px">Dear ${esc(firstName)},</p>
-    <p style="margin:0 0 20px;font-size:15px;line-height:22px">Thank you for your interest. Your viewing is booked:</p>
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:6px;font-size:14px;line-height:20px">
-      ${rows.map(([k, v], n) => `<tr><td style="padding:10px 14px;width:140px;color:#6b7280;vertical-align:top${n ? ";border-top:1px solid #e5e7eb" : ""}">${k}</td><td style="padding:10px 14px${n ? ";border-top:1px solid #e5e7eb" : ""}">${v}</td></tr>`).join("")}
-    </table>
-    <p style="margin:20px 0 8px;font-size:15px;font-weight:bold">On the day</p>
-    <ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:22px">
-      ${sale
-        ? `<li>A member of our sales team will meet you at the property. Please arrive a few minutes early.</li>
-      <li>If you'd like to make an offer, it helps to have your mortgage agreement in principle or proof of funds ready.</li>`
-        : `<li>A member of our lettings team will meet you at the property. Please arrive a few minutes early.</li>
-      <li>If you decide to apply, you'll need photo ID (passport or driving licence) for the Right to Rent check.</li>
-      <li>If you apply, the holding deposit is ${money(weekly)}: one week's rent, the most allowed under the Tenant Fees Act. There are no other fees to apply.</li>`}
-    </ul>
-    <p style="margin:0 0 20px;font-size:14px;line-height:22px"><a href="${mapUrl}" style="color:#1d4ed8">View on Google Maps</a></p>
-    <p style="margin:0;font-size:14px;line-height:22px">${i.demo
-      ? "As this is a demo, there's nothing to change or cancel."
-      : `Need to change or cancel? Please ${contact ? esc(contact) : "contact us"} as soon as you can.`}</p>
-  </td></tr>
-  <tr><td style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:0 0 8px 8px;padding:16px 24px;font-size:12px;line-height:18px;color:#6b7280">
-    ${esc(agency)}${b.address ? `<br>${esc(b.address)}` : ""}${b.phone ? `<br>${esc(b.phone)}` : ""}${b.website ? `<br>${esc(b.website)}` : ""}
-    ${i.demo ? `<br><br><strong>Demo only.</strong> ${esc(DEMO_NOTICE(agency))} Sent by Clever AI Solutions.` : ""}
-  </td></tr>
-</table>
-</td></tr></table></body></html>`;
-
-  const text = [
-    ...(i.demo ? [`DEMO ONLY. ${DEMO_NOTICE(agency)}`, ""] : []),
-    `${agency}: viewing confirmation`,
-    "",
-    `Dear ${firstName},`,
-    "",
-    "Your viewing is booked:",
-    `  Property: ${p.address} (ref ${p.ref})`,
-    `  Date and time: ${i.when}`,
-    `  ${sale ? "Price" : "Rent"}: ${priceText}`,
-    `  Type: ${beds}${!sale && p.furnished ? `, ${p.furnished}` : ""}${sale && p.tenure ? `, ${p.tenure}` : ""}`,
-    "",
-    ...(sale
-      ? ["On the day: a member of our sales team will meet you at the property. If you'd like to make an offer, have your mortgage agreement in principle or proof of funds ready."]
-      : [
-          "On the day: a member of our lettings team will meet you at the property. If you decide to apply, bring photo ID for the Right to Rent check.",
-          `Holding deposit if you apply: ${money(weekly)} (one week's rent, the most allowed under the Tenant Fees Act). No other fees to apply.`,
-        ]),
-    `Map: ${mapUrl}`,
-    "",
-    i.demo ? "As this is a demo, there's nothing to change or cancel." : `Need to change or cancel? Please ${contact || "contact us"}.`,
-    "",
-    [agency, b.address, b.phone].filter(Boolean).join(" · "),
-  ].join("\n");
-
-  return { subject, html, text };
+/** Internal alert to Aftab when demo spend reaches the daily cap. */
+export function dailyCapEmail(spent: number, cap: number): Email {
+  return renderEmail({
+    subject: `${COMPANY.name}: daily demo spend cap reached`,
+    title: "Daily demo spend cap reached",
+    body: [
+      para(`Demo calls have used $${spent.toFixed(2)} today, which reaches the daily cap of $${cap.toFixed(2)}.`),
+      para("Demo lines will play the limit message until midnight (London time). Client numbers are unaffected."),
+      para("Change the cap in Settings → Spend limits."),
+    ],
+    salesContact: false,
+  });
 }
 
 /** Text message for a booked viewing. Demo businesses say so first. */

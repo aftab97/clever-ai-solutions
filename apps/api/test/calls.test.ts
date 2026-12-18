@@ -100,12 +100,19 @@ const { viewingConfirmationEmail, viewingConfirmationText } = await import("../s
 const property = (await lettings.findProperty(business!.id, "HW-1023"))!;
 const mail = viewingConfirmationEmail({ business: { ...business!, name: "Smith & <Sons>" }, property, fullName: "Aftab Alam", when: "Friday 18 December at 10:00", demo: true });
 assert.match(mail.subject, /^\[DEMO\] Viewing confirmed: Flat 3, 12 Canonbury Road/);
-assert.match(mail.html, /DEMO ONLY/);
+assert.match(mail.html, /Demo only\./);
+{
+  const { DEMO_DISCLAIMER, SALES_CONTACT } = await import("@cas/shared");
+  assert.ok(mail.html.includes(DEMO_DISCLAIMER) && mail.text.includes(DEMO_DISCLAIMER), "demo emails carry the disclaimer");
+  assert.ok(mail.html.includes(SALES_CONTACT.email) && mail.text.includes(SALES_CONTACT.phone), "demo emails carry our sales contact");
+  const real = viewingConfirmationEmail({ business: business!, property, fullName: "Aftab Alam", when: "Friday", demo: false });
+  assert.ok(!real.html.includes(DEMO_DISCLAIMER) && !real.html.includes(SALES_CONTACT.email), "a client's tenants get neither");
+}
 assert.match(mail.html, /Smith &amp; &lt;Sons&gt;/, "agency name is HTML-escaped");
 assert.match(mail.html, /Dear Aftab/);
 assert.match(mail.html, /£1,950 pcm/);
 assert.match(mail.html, /holding deposit is £450/);
-assert.match(mail.text, /^DEMO ONLY\. This booking was made with an AI receptionist demo/);
+assert.match(mail.text, /Demo only\. This booking was made with an AI receptionist demo/);
 assert.match(mail.html, /nothing to change or cancel/);
 assert.match(viewingConfirmationText("Hartwell", "Flat 3", "Friday", true), /^DEMO ONLY, no viewing has been arranged/);
 assert.doesNotMatch(viewingConfirmationText("Hartwell", "Flat 3", "Friday", false), /DEMO/);

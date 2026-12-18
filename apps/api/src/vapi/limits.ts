@@ -2,6 +2,7 @@
 // Client numbers are never limited. Demo lines (pool numbers, the public demo line, and unassigned numbers
 // that fall back to it) are subject to: a per-caller hourly limit, a daily spend cap across all demo lines,
 // and each business's own cap counted from when its current demo number was assigned.
+import { dailyCapEmail } from "../email-templates";
 import { businessSpend, calledLine, demoSpendSince, getSetting, getSpendLimits, recentCallsFromCaller, setSetting } from "@cas/db";
 import { londonToday, londonToUtc, type Business } from "@cas/shared";
 import { notifier } from "../notifier";
@@ -63,13 +64,5 @@ async function alertDailyCap(today: string, spent: number, cap: number): Promise
   sentInProcess = today;
   if ((await getSetting<string>(ALERT_SENT_KEY)) === today) return;
   await setSetting(ALERT_SENT_KEY, today);
-  const text = `Demo calls have used $${spent.toFixed(2)} today, which reaches the daily cap of $${cap.toFixed(2)}. ` +
-    `Demo lines will play the limit message until midnight (London time). Client numbers are unaffected. ` +
-    `Change the cap in Settings → Spend limits.`;
-  await notifier.email(null, {
-    to: ALERT_EMAIL,
-    subject: "Clever AI Solutions: daily demo spend cap reached",
-    text,
-    html: `<p>${text}</p>`,
-  });
+  await notifier.email(null, { to: ALERT_EMAIL, ...dailyCapEmail(spent, cap) });
 }

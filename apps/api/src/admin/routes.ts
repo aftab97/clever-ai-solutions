@@ -1,5 +1,6 @@
 // Admin API for the internal console. Bearer ADMIN_TOKEN on every route.
-import { bearerAllowed } from "../auth.js";
+import { testEmail } from "../email-templates";
+import { bearerAllowed } from "../auth";
 import {
   addPhoneNumber, approvedTopicCounts, purgeCallerData, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
   deletePhoneNumber, getBusiness, getCoreActivity, getDocument, getRun, getSetting, lettings, listBusinesses,
@@ -208,12 +209,7 @@ export async function adminRoutes(app: FastifyInstance) {
     const to = req.body?.to?.trim();
     if (!to) throw new HttpError(400, "to is required");
     const cfg = emailConfig();
-    const result = await sendEmail({
-      to,
-      subject: "Clever AI Solutions: test email",
-      text: `This is a test email from ${cfg.fromAddress}. If you can read it, booking confirmations will send.`,
-      html: `<p>This is a test email from <b>${cfg.fromAddress}</b>.</p><p>If you can read it, booking confirmations will send.</p>`,
-    });
+    const result = await sendEmail({ to, ...testEmail(cfg.fromAddress) });
     return { ...result, from: cfg.fromAddress, sender: cfg.senderUser || null };
   });
 

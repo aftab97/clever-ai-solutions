@@ -1,7 +1,7 @@
 // /api/ops: read-only diagnostics across the whole call path (Cloud Run logs, Vapi, Twilio, DB).
 // Public when OPS_PUBLIC=true (so Claude can read it from the chat), otherwise Bearer ADMIN_TOKEN.
 // Output is redacted (see redact.ts): no transcripts, no caller numbers, no secrets.
-import { bearerAllowed } from "../auth.js";
+import { bearerAllowed } from "../auth";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
 import { cloudRunLogs, listings, pipelineRuns, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";

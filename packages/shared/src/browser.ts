@@ -4,3 +4,4 @@ export * from "./tools";
 export * from "./verticals";
 export * from "./time";
 export * from "./models";
+export * from "./brand";
