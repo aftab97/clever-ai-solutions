@@ -119,6 +119,16 @@ const MAX_INDEX_PAGES = 20;     // listing results pages, including page 2, 3…
 const EXTRA_DETAIL_PAGES = 30;  // individual property pages (rentals and sales share this)
 const MAX_SEO_PAGES = 3;        // per-postcode landing pages, only if the budget allows
 type PageKind = "info" | "index" | "detail";
+type Department = "rent" | "sale" | "any";
+
+/** Which department a results page belongs to, from its address. */
+export function department(url: string): Department {
+  const u = new URL(url);
+  const s = `${u.pathname} ${u.search}`.toLowerCase();
+  const sale = /(for-?sale|\bsales?\b|buy|buying|=sale|department=residential-sales)/.test(s);
+  const rent = /(to-?let|to-?rent|lettings?|rentals?|\brent\b|=rent|=let|department=residential-lettings)/.test(s);
+  return sale && !rent ? "sale" : rent && !sale ? "rent" : "any";
+}
 
 export function pageKind(url: string): PageKind {
   const u = new URL(url);
@@ -148,22 +158,35 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
   for (const url of candidates) if (url !== start) enqueue(url);
   seen.add(start);
 
-  const budget: Record<PageKind, number> = { info: maxPages, index: MAX_INDEX_PAGES, detail: EXTRA_DETAIL_PAGES };
+  // Results pages: each department (to let, for sale, unspecified) gets its own allowance, so a long for-sale list
+  // can't use up the slots the lettings pages need (one agency: 107 of 142 sales but 38 of 120 lets).
+  const budget: Record<PageKind, number> = { info: maxPages, index: MAX_INDEX_PAGES * 3, detail: EXTRA_DETAIL_PAGES };
+  const deptUsed: Record<Department, number> = { rent: 0, sale: 0, any: 0 };
   const used: Record<PageKind, number> = { info: 0, index: 0, detail: 0 };
-  const maxAttempts = (maxPages + MAX_INDEX_PAGES + EXTRA_DETAIL_PAGES) * 2;
+  const maxAttempts = (maxPages + MAX_INDEX_PAGES * 3 + EXTRA_DETAIL_PAGES) * 2;
   let attempts = 0;
   let next: { url: string; kind: PageKind } | null = { url: start, kind: "info" };
 
   while (next && attempts++ < maxAttempts) {
     const { url, kind } = next;
     const page = await fetchAndMap(runId, businessId, url, isRefresh);
-    if (page?.loaded) used[kind]++;
+    if (page?.loaded) {
+      used[kind]++;
+      if (kind === "index") deptUsed[department(url)]++;
+    }
     const listingish = page?.pageType === "listing_index" || page?.pageType === "listing_detail" || kind !== "info" || looksLikeListingUrl(url);
     if (page?.links && listingish) {
       // Page 2, 3… of these results: straight after the current results page.
       const pages = page.links.filter((l) => isPaginationOf(l, url));
       for (const l of pages.reverse()) enqueue(l, "index", true);
       for (const l of listingDetailLinks(page.links, startUrl)) enqueue(l, "detail");
+      // The other department's results ("Also 27 for sale" → /search?buyorrent=buy) are often only linked from here.
+      const here = department(url);
+      for (const l of page.links) {
+        if (!l.startsWith(new URL(startUrl).origin) || pageKind(l) !== "index") continue;
+        const d = department(l);
+        if (d !== "any" && d !== here) enqueue(l, "index");
+      }
     }
     // Be polite; slow right down if the site says we're sending too many requests, and stop if it keeps saying so
     // (one site was asked ~150 times while refusing).
@@ -175,7 +198,11 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
     await new Promise((r) => setTimeout(r, 400 + limited * 5000));
     next = null;
     for (const k of ["index", "info", "detail"] as const) {
-      if (used[k] < budget[k] && queues[k].length) { next = { url: queues[k].shift()!, kind: k }; break; }
+      if (used[k] >= budget[k] || !queues[k].length) continue;
+      const i = k === "index" ? queues.index.findIndex((u) => deptUsed[department(u)] < MAX_INDEX_PAGES) : 0;
+      if (i === -1) continue;
+      next = { url: queues[k].splice(i, 1)[0]!, kind: k };
+      break;
     }
   }
   rateLimited.delete(runId);
@@ -218,6 +245,10 @@ async function fetchAndMap(
       }
     }
     if (!page) throw new Error("Nothing fetched");
+    if (!page.ok && (page.code === "http_404" || page.code === "http_410")) {
+      // A dead link (old review page, removed property) isn't a failure of the crawl.
+      return { status: "skipped" as const, output: { reason: "Dead link: page not found", code: page.code } };
+    }
     if (!page.ok) {
       if (page.code === "http_429") rateLimited.set(runId, (rateLimited.get(runId) ?? 0) + 1);
       throw new PipelineError(page.code, page.error, page.retryable);
