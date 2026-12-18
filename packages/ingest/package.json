@@ -8,7 +8,7 @@
   "scripts": {
     "seed": "tsx src/seed.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx test/web.test.ts && tsx test/extract.test.ts && tsx test/apply.test.ts && tsx test/browser.test.ts"
+    "test": "tsx test/coverage.test.ts && tsx test/web.test.ts && tsx test/extract.test.ts && tsx test/apply.test.ts && tsx test/browser.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.122",
