@@ -1,5 +1,6 @@
 // Admin API for the internal console. Bearer ADMIN_TOKEN on every route.
 import { portalLink } from "../portal/link";
+import { adminCalendarViewing } from "../viewings";
 import { checklistStatus } from "../checklist";
 import { testEmail } from "../email-templates";
 import { bearerAllowed } from "../auth";
@@ -422,6 +423,9 @@ export async function adminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
   app.get<{ Params: Params }>("/businesses/:id/lettings/viewings", async (req) => lettings.listViewings(req.params.id));
+  /** Calendar: every viewing with its property and the call it was booked on. */
+  app.get<{ Params: Params }>("/businesses/:id/lettings/viewings/calendar", async (req) =>
+    (await lettings.listViewingDetails(req.params.id)).map(adminCalendarViewing));
 
   app.patch<{ Params: Params & { viewingId: string }; Body: lettings.ViewingPatch }>("/businesses/:id/lettings/viewings/:viewingId", async (req) => {
     const b = req.body ?? {};

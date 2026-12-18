@@ -3,7 +3,7 @@
 import {
   maskPhone, shortName, type Business, type CallRecord, type ChecklistStatus, type KbDocument, type Lead, type MaintenanceTicket,
   type Message, type PortalActivity, type PortalArticle, type PortalChecklistItem, type PortalListing, type PortalProfile,
-  type PortalRepair, type PortalStats, type PortalViewing, type Property, type ViewingSchedule, type Viewing,
+  type PortalRepair, type PortalStats, type Property, type ViewingSchedule,
 } from "@cas/shared";
 
 export function toProfile(b: Business): PortalProfile {
@@ -65,10 +65,7 @@ export const toListing = (p: Property): PortalListing => ({
   price: p.price, priceQualifier: p.price_qualifier, furnished: p.furnished, availableFrom: p.available_from, status: p.status,
 });
 
-export const toViewing = (v: Viewing): PortalViewing => ({
-  id: v.id, slotStart: v.slot_start, propertyRef: v.property_ref ?? null, propertyAddress: v.property_address ?? null,
-  name: shortName(v.full_name), mobile: maskPhone(v.mobile), status: v.status,
-});
+export { portalCalendarViewing as toViewing } from "../viewings";
 
 export const toRepair = (t: MaintenanceTicket): PortalRepair => ({
   ref: t.ref, createdAt: t.created_at, propertyAddress: t.property_address, category: t.category, description: t.description,

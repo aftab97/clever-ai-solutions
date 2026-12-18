@@ -1,5 +1,5 @@
 // Data access for the letting_agent vertical (la_* tables).
-import type { MaintenanceTicket, Property, PropertyInput, Viewing } from "@cas/shared";
+import type { CallRecord, ListingType, MaintenanceTicket, Property, PropertyInput, PropertyStatus, Viewing } from "@cas/shared";
 import { db } from "./client";
 
 export interface PropertySearch {
@@ -208,6 +208,33 @@ export async function listViewings(businessId: string, limit = 100): Promise<Vie
   return db()<Viewing[]>`
     select v.*, p.ref as property_ref, p.address as property_address
     from la_viewings v join la_properties p on p.id = v.property_id
+    where v.business_id = ${businessId}
+    order by v.slot_start desc limit ${limit}`;
+}
+
+/** A viewing with its property's details and the call it was booked on (null if added by hand). */
+export type ViewingDetail = Viewing & {
+  listing_type: ListingType | null;
+  rent_pcm: number | null;
+  price: number | null;
+  price_qualifier: string | null;
+  bedrooms: number | null;
+  property_status: PropertyStatus | null;
+  furnished: string | null;
+  area: string | null;
+  features: string | null;
+  call: CallRecord | null;
+};
+
+/** Viewings for the calendar: the most recent `limit`, newest first, each with property and booking call. */
+export async function listViewingDetails(businessId: string, limit = 1000): Promise<ViewingDetail[]> {
+  return db()<ViewingDetail[]>`
+    select v.*, p.ref as property_ref, p.address as property_address, p.listing_type, p.rent_pcm, p.price,
+      p.price_qualifier, p.bedrooms, p.status as property_status, p.furnished, p.area, p.features,
+      case when c.id is null then null else to_jsonb(c) end as call
+    from la_viewings v
+    join la_properties p on p.id = v.property_id
+    left join calls c on c.id = v.call_id
     where v.business_id = ${businessId}
     order by v.slot_start desc limit ${limit}`;
 }

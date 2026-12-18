@@ -85,15 +85,51 @@ export interface PortalListing {
   status: PropertyStatus;
 }
 
-export interface PortalViewing {
+/** The call a viewing was booked on, as both views show it (no recording or cost here). */
+export interface ViewingCall {
+  id: string;
+  startedAt: string;
+  durationSeconds: number | null;
+  caller: string;
+  endedReason: string | null;
+  summary: string | null;
+  transcript: string | null;
+}
+
+/** The property a viewing is for. Only fields the listing has are filled; the rest are null. */
+export interface ViewingProperty {
+  ref: string | null;
+  address: string | null;
+  area: string | null;
+  listingType: ListingType | null;
+  rentPcm: number | null;
+  price: number | null;
+  priceQualifier: string | null;
+  bedrooms: number | null;
+  status: PropertyStatus | null;
+  furnished: string | null;
+  features: string | null;
+}
+
+/**
+ * One viewing as the calendar shows it, in the admin (full details) and the client portal (masked).
+ * `call` is the call the receptionist booked it on; null means it was added by hand.
+ */
+export interface CalendarViewing {
   id: string;
   slotStart: string;
-  propertyRef: string | null;
-  propertyAddress: string | null;
+  status: string;
+  bookedAt: string;
   name: string;
   mobile: string;
-  status: string;
+  /** Only ever stored once the caller confirmed it. */
+  email: string | null;
+  notes: string | null;
+  property: ViewingProperty;
+  call: ViewingCall | null;
 }
+
+export type PortalViewing = CalendarViewing;
 
 export interface PortalRepair {
   ref: string;
@@ -120,6 +156,12 @@ export interface PortalChecklistItem {
   label: string;
   complete: boolean;
   detail: string;
+}
+
+/** "neeloferuk@yahoo.co.uk" → "n•••@yahoo.co.uk" */
+export function maskEmail(v: string | null | undefined): string | null {
+  const m = (v ?? "").trim().match(/^([^@\s])[^@\s]*@([^@\s]+)$/);
+  return m ? `${m[1]}•••@${m[2]}` : null;
 }
 
 /** Phone numbers in the portal show only their last 3 digits: callers to a demo line aren't all the agency's. */

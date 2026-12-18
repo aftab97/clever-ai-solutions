@@ -2,13 +2,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, Home, Plus, Wrench } from "lucide-react";
 import { useState } from "react";
-import { londonToUtc, type Business, type MaintenanceTicket, type Property, type PropertyInput, type Viewing } from "@cas/shared/browser";
+import { londonToUtc, type AdminCalendarViewing, type Business, type MaintenanceTicket, type Property, type PropertyInput, type Viewing } from "@cas/shared/browser";
 import {
   Alert, Badge, Button, EmptyState, FormField, Input, LinkButton, Modal, ModalContent, ModalFooter, Select, Table, TableSkeleton, TBody, TD,
   THead, TR,
 } from "../../components/ui";
 import { api, formatDate, formatDay, gbp } from "../../lib/api";
 import { propertyStatus, urgency } from "../../lib/status";
+import { ViewingsCalendar } from "../../components/viewings/ViewingsCalendar";
+import { CallDetail } from "./CallDetail";
 
 export function ListingsTab({ business }: { business: Business }) {
   const qc = useQueryClient();
@@ -153,13 +155,6 @@ function PropertyModal({ business, value, onClose }: { business: Business; value
   );
 }
 
-const VIEWING_STATUS: Record<string, { label: string; tone: "blue" | "gray" | "green" | "red" }> = {
-  booked: { label: "Booked", tone: "blue" },
-  completed: { label: "Done", tone: "green" },
-  cancelled: { label: "Cancelled", tone: "gray" },
-  no_show: { label: "No-show", tone: "red" },
-};
-
 /** "2026-12-18T10:00:00Z" → { date: "2026-12-18", time: "10:00" } in London time. */
 function londonParts(iso: string): { date: string; time: string } {
   const p = Object.fromEntries(
@@ -170,32 +165,22 @@ function londonParts(iso: string): { date: string; time: string } {
 }
 
 export function ViewingsTab({ business }: { business: Business }) {
-  const q = useQuery({ queryKey: ["viewings", business.id], queryFn: () => api<Viewing[]>(`/businesses/${business.id}/lettings/viewings`) });
+  const q = useQuery({
+    queryKey: ["viewings", business.id],
+    queryFn: () => api<AdminCalendarViewing[]>(`/businesses/${business.id}/lettings/viewings/calendar`),
+  });
   const [editing, setEditing] = useState<Viewing | null>(null);
-  const rows = q.data ?? [];
   if (q.isLoading) return <TableSkeleton />;
-  if (!rows.length) return <EmptyState icon={<CalendarDays className="h-12 w-12" />} title="No viewings yet" description="Viewings booked by the agent appear here." />;
+  if (q.error) return <Alert tone="red">{(q.error as Error).message}</Alert>;
+  const rows = q.data ?? [];
+  if (!rows.length) return <EmptyState icon={<CalendarDays className="h-12 w-12" />} title="No viewings yet" description="Viewings the receptionist books on calls appear here." />;
   return (
     <>
-      <Table>
-        <THead columns={["When", "Property", "Applicant", "Status", "Notes", "Booked", { label: "", align: "right" }]} />
-        <TBody>
-          {rows.map((v) => {
-            const st = VIEWING_STATUS[v.status] ?? { label: v.status, tone: "gray" as const };
-            return (
-              <TR key={v.id}>
-                <TD className={`whitespace-nowrap font-medium ${v.status === "cancelled" ? "text-gray-400 line-through" : "text-gray-900"}`}>{formatDate(v.slot_start)}</TD>
-                <TD><div className="flex flex-col"><span className="text-gray-900">{v.property_address}</span><span className="text-xs">{v.property_ref}</span></div></TD>
-                <TD><div className="flex flex-col"><span className="text-gray-900">{v.full_name}</span><span className="text-xs font-mono">{v.mobile}</span>{v.email && <span className="text-xs">{v.email}</span>}</div></TD>
-                <TD><Badge tone={st.tone}>{st.label}</Badge></TD>
-                <TD className="max-w-xs">{v.notes ?? "—"}</TD>
-                <TD>{formatDate(v.created_at)}</TD>
-                <TD right><LinkButton onClick={() => setEditing(v)}>Edit</LinkButton></TD>
-              </TR>
-            );
-          })}
-        </TBody>
-      </Table>
+      <ViewingsCalendar
+        viewings={rows}
+        renderCall={(v) => (v.callRecord ? <CallDetail call={v.callRecord} /> : null)}
+        renderActions={(v) => <Button variant="outline" onClick={() => setEditing(v.viewing)}>Edit viewing</Button>}
+      />
       <ViewingModal business={business} viewing={editing} onClose={() => setEditing(null)} />
     </>
   );

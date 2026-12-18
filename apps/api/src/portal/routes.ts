@@ -85,7 +85,7 @@ export async function portalRoutes(app: FastifyInstance) {
     isLetting(biz(req)) ? (await lettings.listProperties(biz(req).id)).filter((p) => p.status !== "withdrawn").map(toListing) : []);
 
   app.get<{ Params: { token: string } }>("/:token/viewings", async (req) =>
-    isLetting(biz(req)) ? (await lettings.listViewings(biz(req).id)).map(toViewing) : []);
+    isLetting(biz(req)) ? (await lettings.listViewingDetails(biz(req).id)).map(toViewing) : []);
 
   app.get<{ Params: { token: string } }>("/:token/repairs", async (req) =>
     isLetting(biz(req)) ? (await lettings.listTickets(biz(req).id)).map(toRepair) : []);
