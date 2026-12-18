@@ -1,3 +1,4 @@
+import { Monogram } from "../../components/brand/Monogram";
 // Demo disclaimer and contact block. Both read the shared constants, so emails and the portal always match.
 import { Info, Mail, Phone } from "lucide-react";
 import { COMPANY, DEMO_DISCLAIMER, SALES_CONTACT } from "@cas/shared/browser";
@@ -37,7 +38,7 @@ export function ContactCard({ compact = false }: { compact?: boolean }) {
 export function BrandMark() {
   return (
     <a href={COMPANY.website} target="_blank" rel="noreferrer" className="flex items-center gap-2 min-w-0">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#0E1B2E] text-sm font-bold text-white">C</div>
+      <Monogram size={32} className="shrink-0" />
       <div className="min-w-0">
         <p className="truncate text-sm font-semibold text-gray-900">{COMPANY.name}</p>
         <p className="text-xs text-gray-400">AI receptionist</p>

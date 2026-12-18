@@ -1,3 +1,4 @@
+import { Monogram } from "../components/brand/Monogram";
 import { useState } from "react";
 import { Alert, Button, Card, FormField, Input } from "../components/ui";
 import { api, setToken } from "../lib/api";
@@ -28,7 +29,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: () => void }) {
       <Card className="w-full max-w-sm">
         <form onSubmit={submit} className="p-6 space-y-5">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-md bg-primary-600 text-white flex items-center justify-center font-bold">C</div>
+            <Monogram size={40} />
             <div>
               <h1 className="text-lg font-semibold text-gray-900">Clever AI Solutions</h1>
               <p className="text-sm text-gray-500">Receptionist console</p>

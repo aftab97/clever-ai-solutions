@@ -1,3 +1,4 @@
+import { Monogram } from "../components/brand/Monogram";
 import { Building2, ChevronLeft, ChevronRight, LineChart, LogOut, Phone, Settings } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
@@ -34,7 +35,7 @@ export function AppLayout({ onSignOut }: { onSignOut: () => void }) {
             <div className="flex items-center justify-between p-4 border-b border-gray-50">
               {!collapsed && (
                 <div className="flex items-center gap-2 min-w-0">
-                  <div className="h-8 w-8 rounded-md bg-primary-600 text-white flex items-center justify-center text-sm font-bold flex-shrink-0">C</div>
+                  <Monogram size={32} className="flex-shrink-0" />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-gray-900 truncate">Clever AI Solutions</p>
                     <p className="text-xs text-gray-400">Receptionist console</p>
