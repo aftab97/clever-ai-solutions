@@ -31,7 +31,7 @@ const listingSchema = z.object({
   bedrooms: z.number().int().nullable().describe("Number of bedrooms. 0 only for a studio. null if the page doesn't say: never guess 0"),
   rent_amount: z.number().nullable().describe("Rentals only: the rent figure exactly as shown, e.g. 1250 for '£1,250 pcm' or 125 for '£125 pppw'. null for sales or if no rent is shown"),
   rent_period: z.enum(["month", "week"]).nullable().describe("Rentals only: what rent_amount covers: 'month' for pcm/per month, 'week' for pw/per week"),
-  rent_per_person: z.boolean().nullable().describe("Rentals only: true if the rent is quoted per person/per room (pppw, pppm, 'per person', student houses priced per tenant)"),
+  rent_per_person: z.boolean().nullable().describe("Rentals only: true if the rent is quoted per person/per room (pppw, pppm, 'per person', student houses priced per tenant). If the page also states a whole-property figure (e.g. '£145 pppw – £3,140 pcm'), use that whole-property figure as rent_amount and set this false"),
   price: z.number().int().nullable().describe("Sales only: asking price in GBP. null for rentals or if no price is shown (e.g. 'POA')"),
   price_qualifier: z.string().nullable().describe("Sales only, as written: 'Guide price', 'Offers over', 'Offers in the region of', 'Fixed price'..."),
   tenure: z.string().nullable().describe("Sales only: Freehold, Leasehold, Share of freehold... as stated"),
@@ -85,7 +85,7 @@ export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<s
     const type = r.listing_type === "sale" ? "sale" : "rent";
     const rent = typeof r.rent_pcm === "number" ? r.rent_pcm : null;
     const price = typeof r.price === "number" ? r.price : null;
-    const reason = !address ? "no address"
+    const reason = !address || /^(address )?(not (stated|shown|available)|unknown|n\/?a|tbc|-+)$/i.test(address) ? "no address"
       : type === "sale"
         ? price === null || price <= 0 ? "no asking price shown"
           : price < 10000 ? "price too low for a sale (rent marked as a sale?)"

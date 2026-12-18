@@ -38,8 +38,12 @@ export async function discoverUrls(
   startUrl: string,
   maxPages: number,
   mode: CrawlRenderMode = "auto",
-): Promise<{ urls: string[]; fromSitemap: number; blocked: number; startPageVia: "http" | "browser" }> {
-  const start = normaliseUrl(startUrl);
+): Promise<{ urls: string[]; start: string; fromSitemap: number; blocked: number; startPageVia: "http" | "browser" }> {
+  const requested = normaliseUrl(startUrl);
+  // Load the start page first: a site that redirects (www ↔ bare domain, http → https) must be crawled on the
+  // address it lands on, or every link looks off-site and the crawl stops at one page (Pearson Ferrier).
+  let page = mode === "always" ? await fetchPageWithBrowser(requested) : await fetchPageWithRetry(requested);
+  const start = page.ok && page.finalUrl ? normaliseUrl(page.finalUrl) : requested;
   const origin = new URL(start).origin;
   const disallow = await robotsDisallow(origin);
   const found = new Set<string>([start]);
@@ -52,7 +56,6 @@ export async function discoverUrls(
     }
   }
 
-  let page = mode === "always" ? await fetchPageWithBrowser(start) : await fetchPageWithRetry(start);
   const sameSiteLinks = (p: FetchResult) => (p.ok ? p.links.filter((l) => l.startsWith(origin) && !SKIP_EXT.test(l)) : []);
   // A start page built with JavaScript has few or no links in the download: ask the browser instead.
   if (mode === "auto" && fromSitemap === 0 && (sameSiteLinks(page).length < 3 || (!page.ok && page.code === "http_403"))) {
@@ -73,7 +76,7 @@ export async function discoverUrls(
     const url = new URL(u);
     return !isListingDetailPath(url.pathname + url.search) || ++details <= MAX_DETAIL_CANDIDATES;
   }).slice(0, limit);
-  return { urls, fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+  return { urls, start, fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
 }
 
 const MAX_CHILD_SITEMAPS = 6;
@@ -128,7 +131,7 @@ const LOW_VALUE = /(careers?|jobs|vacanc|blog|news|privacy|cookie|sitemap|useful
  * a property's photo/floorplan/map sub-pages, and SEO pages generated per postcode or town
  * ("/estate-agents-in-bl9", "/property-for-sale-in-whitefield"), which used up the whole budget on some sites.
  */
-const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
+const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/author\/|\/category\/|\/tag\/|sample-page|track-?order|checkout|wishlist|my-?orders|google-?reviews?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
 const TRANSLATION = /^\/(fr|es|de|it|pt|pl|ro|ru|ar|ur|hi|zh|zh-cn|zh-hans|zh-hant|ja|ko|tr|nl)(\/|$)/i;
 const SEO_AREA_PAGE = /\/[a-z-]*(agents?|lettings?|letting|propert(y|ies)|homes?|houses?|flats?|apartments?|rent(als?)?|sale)[a-z-]*-(in|near|around)-[a-z0-9-]+\/?$|\/[a-z-]+-[a-z]{1,2}\d{1,2}[a-z]?\/?$/i;
 
@@ -158,8 +161,14 @@ export function isPaginationOf(candidate: string, indexUrl: string): boolean {
   if (a.origin !== b.origin || a.toString() === b.toString()) return false;
   const pathPage = /\/(page|p)\/?\d+\/?$/i;
   const basePath = (p: string) => p.replace(pathPage, "").replace(/\/$/, "");
+  // Property Jungle and similar: /search/2.html, /lettings/3/ (a results path ending in a small page number).
+  const numbered = /^(.*\/(search|results|properties|property-search|lettings|sales|to-?let|for-?sale|rent|buy))\/(\d{1,3})(\.html?)?\/?$/i;
+  const ma = a.pathname.match(numbered), mb = b.pathname.match(numbered);
+  const baseB = mb ? mb[1] : b.pathname.replace(/(\.html?)?\/?$/, "");
+  if (ma && ma[1]!.toLowerCase() === baseB.toLowerCase() && a.search === b.search) return true;
   if (basePath(a.pathname) !== basePath(b.pathname)) return false;
   if (pathPage.test(a.pathname)) return true;
+
   const changed = [...a.searchParams.keys()].filter((k) => a.searchParams.get(k) !== b.searchParams.get(k));
   return changed.length > 0 && changed.every((k) => PAGE_PARAM.test(k) && /^\d+$/.test(a.searchParams.get(k) ?? ""));
 }
@@ -208,7 +217,7 @@ export function rankUrls(urls: string[], start: string): string[] {
 }
 
 export type FetchResult =
-  | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; pager?: Pager; dataResponses?: number; renderMs?: number; extraPages?: number }
+  | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; finalUrl?: string; pager?: Pager; dataResponses?: number; renderMs?: number; extraPages?: number }
   | { ok: false; error: string; code: string; retryable: boolean };
 
 export async function fetchPage(url: string, timeoutMs = 15000): Promise<FetchResult> {
@@ -229,7 +238,7 @@ export async function fetchPage(url: string, timeoutMs = 15000): Promise<FetchRe
   if (!type.includes("text/html")) return { ok: false, code: "not_html", retryable: false, error: `Not an HTML page (${type || "unknown type"})` };
 
   // Resolve links against where we actually landed: a redirect to "/lettings/" changes what "page-2" means.
-  return { ...parseHtml(await res.text(), res.url || url), via: "http" };
+  return { ...parseHtml(await res.text(), res.url || url), via: "http", finalUrl: res.url || url };
 }
 
 /** fetchPage with one retry, after a pause, for errors worth retrying (timeouts, 429, 5xx). */
@@ -349,7 +358,7 @@ export async function fetchPageWithBrowser(url: string): Promise<FetchResult> {
     }
     text += `\n\n## Data the page loaded (JSON from the site's own requests)\n\n${parts.join("\n\n")}`;
   }
-  return { ...parsed, text, links, via: "browser", dataResponses: r.data.length, renderMs: r.ms, extraPages: r.extraHtml?.length ?? 0 };
+  return { ...parsed, text, links, via: "browser", finalUrl: r.finalUrl || url, dataResponses: r.data.length, renderMs: r.ms, extraPages: r.extraHtml?.length ?? 0 };
 }
 
 export type CrawlRenderMode = "auto" | "always" | "never";
@@ -384,7 +393,7 @@ export function needsBrowser(url: string, plain: FetchResult | null, mode: Crawl
   return null;
 }
 
-const KEEP_SHORT = /£|\d|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold)\b|\[Status:/i;
+const KEEP_SHORT = /£|\d|^(let|sold|new|reduced)!?$|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold)\b|\[Status:/i;
 const BLOCK_TAGS = new Set(["p", "li", "td", "dd", "dt", "blockquote"]);
 
 /** Minimal HTML → markdown: headings, paragraphs and list items; loose text kept as paragraphs. */

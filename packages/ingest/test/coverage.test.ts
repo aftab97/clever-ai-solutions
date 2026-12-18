@@ -138,3 +138,11 @@ console.log("✓ street-only addresses merge only when price and bedrooms both m
   assert.equal(iconPager.pager, "postback");
   console.log("✓ spam pages, junk titles and WordPress query pages skipped; icon-only postback Next recognised");
 }
+
+assert.equal(isPaginationOf("https://x.co.uk/search/2.html", "https://x.co.uk/search.html"), true);
+assert.equal(isPaginationOf("https://x.co.uk/search/3.html", "https://x.co.uk/search/2.html"), true);
+assert.equal(isPaginationOf("https://x.co.uk/property/12345", "https://x.co.uk/property/12344"), false);
+assert.match(parseHtml(`<html><body><main><div class="card"><span>Let</span><p>Flat 3, 12 Wilmslow Road, Withington, with a garden</p></div></main></body></html>`, "https://x.co.uk/to-let").text, /^Let$/m);
+assert.equal(cleanListings([{ listing_type: "rent", address: "Address not stated", bedrooms: 2, rent_amount: 900, rent_period: "month", rent_per_person: false }]).kept.length, 0);
+assert.equal(isJunkPage("https://x.co.uk/author/admin/"), true);
+console.log("✓ /search/2.html pagination, bare 'Let' badges, placeholder addresses, author pages");

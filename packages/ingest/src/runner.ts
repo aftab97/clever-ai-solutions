@@ -99,13 +99,13 @@ export async function startCrawl(businessId: string, startUrl: string, maxPages 
       return {
         output: {
           pages: result.urls.length, fromSitemap: result.fromSitemap, blockedByRobots: result.blocked, urls: result.urls,
-          startPageVia: result.startPageVia, renderMode: mode,
+          startPageVia: result.startPageVia, renderMode: mode, ...(result.start !== startUrl.replace(/\/$/, "") ? { landedOn: result.start } : {}),
         },
       };
     });
     if (!found) return;
     try {
-      await crawlPages(run.id, businessId, startUrl, found.urls as string[], maxPages, kind === "refresh");
+      await crawlPages(run.id, businessId, String(found.landedOn ?? startUrl), found.urls as string[], maxPages, kind === "refresh");
     } finally {
       siteNeedsBrowser.delete(run.id);
     }
