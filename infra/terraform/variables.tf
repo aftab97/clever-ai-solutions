@@ -133,7 +133,7 @@ variable "portal_firebase_ready" {
 variable "portal_domain_live" {
   description = "Use the portal domain in portal links and recap emails. Turn on only once its DNS records are in and the domain shows HOST_ACTIVE (portal_domain_status output)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "portal_site_id" {
