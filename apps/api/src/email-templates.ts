@@ -83,7 +83,7 @@ export function callRecapEmail(i: CallRecapInput): Email {
   const firstName = i.fullName.trim().split(/\s+/)[0] || "there";
   const one = i.viewings.length === 1;
   return renderEmail({
-    subject: `[DEMO] Your call with ${i.agency}'s AI receptionist`,
+    subject: `[DEMO] Your call with the ${i.agency} AI receptionist`,
     preheader: "Your call summary, and a link to see your AI receptionist's dashboard.",
     eyebrow: `${i.agency} · demo`,
     title: "Here's what your AI receptionist did",

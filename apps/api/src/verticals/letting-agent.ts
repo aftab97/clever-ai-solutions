@@ -15,6 +15,16 @@ import { bool, num, str, UNCONFIRMED_MOBILE, type CallContext, type ToolHandler,
 
 const settingsOf = (b: Business) => b.settings as LettingSettings;
 
+/** Drops empty fields so the agent never sees (or mentions) details the listing doesn't have. */
+function known<T extends Record<string, unknown>>(o: T): Partial<T> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== "")) as Partial<T>;
+}
+
+/** Addresses as they should be spoken: "90-94 Oldham Street" -> "90 to 94 Oldham Street". */
+export function spokenAddress(address: string): string {
+  return address.replace(/(\d+[a-z]?)\s*[-–]\s*(\d+[a-z]?)/gi, "$1 to $2");
+}
+
 function propertySummary(p: Property) {
   const common = {
     ref: p.ref,
@@ -27,26 +37,26 @@ function propertySummary(p: Property) {
     features: p.features,
   };
   if (p.listing_type === "sale") {
-    return {
+    return known({
       listing_type: "for sale",
       ...common,
       asking_price_gbp: p.price,
-      price_qualifier: p.price_qualifier ?? "not stated",
-      tenure: p.tenure ?? "not stated",
-    };
+      price_qualifier: p.price_qualifier,
+      tenure: p.tenure,
+    });
   }
   const weekly = Math.round(((p.rent_pcm ?? 0) * 12) / 52);
-  return {
+  return known({
     listing_type: "to let",
     ...common,
     rent_pcm_gbp: p.rent_pcm,
-    furnished: p.furnished ?? "not stated",
+    furnished: p.furnished,
     available_from: p.status !== "available" ? null : p.available_from ?? "now",
-    pets: p.pets_policy ?? "not stated",
+    pets: p.pets_policy,
     // Precomputed so the model never does arithmetic out loud.
     holding_deposit_gbp: weekly,
     security_deposit_gbp: weekly * 5,
-  };
+  });
 }
 
 const searchProperties: ToolHandler = async ({ business }, a) => {
@@ -227,8 +237,8 @@ const bookViewing: ToolHandler = async ({ business, callId }, a) => {
     email_sent: emailed,
     email_saved: !!email,
     say: sent
-      ? `Booked for ${when} at ${property.address}. ${sent}`
-      : `Booked for ${when} at ${property.address}. The team has your details and will be in touch if anything changes.`,
+      ? `Booked for ${when} at ${spokenAddress(property.address)}. ${sent}`
+      : `Booked for ${when} at ${spokenAddress(property.address)}. The team has your details and will be in touch if anything changes.`,
     note: "Use the say text. Never mention a text or email confirmation unless text_sent or email_sent is true.",
   };
 };
@@ -333,6 +343,8 @@ If they name a specific property instead, don't ask: get_property_details tells 
 ## Applicants (renting)
 - Ask one question at a time: area, monthly budget, bedrooms, move date, pets. Then search_properties with listing_type "rent".
 - Use get_property_details for specifics. Only state facts the tools return.
+- A detail missing from a listing (pets, furnishing, deposit, EPC, anything) is simply unknown: never mention it or guess it. If the caller asks about it directly, say it isn't on the listing and offer to pass the question to the team with take_message.
+- Reading an address aloud: say "90 to 94" for "90-94", and leave out the postcode unless the caller asks for it.
 - If a property isn't on our books: say "That one isn't on our books, so it may be listed with another agent", never comment on other agents' listings, and offer similar properties we have. If nothing fits, register them with take_message for "lettings".
 - If a property is let agreed or unavailable, say so and offer up to two similar ones.
 - Viewings: check_viewing_availability, offer two slots, then collect the full name (ask them to spell the surname if you're not sure of it), the contact number (see above) and an email address for the confirmation, then book_viewing. Confirm date, time and address back.
