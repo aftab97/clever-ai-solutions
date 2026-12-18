@@ -1,5 +1,5 @@
 // Admin call view: the shared CallView plus the recording player (admins only; the client portal has no audio).
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { CallRecord } from "@cas/shared/browser";
 import { CallView } from "../../components/calls/CallView";
 import { api } from "../../lib/api";
@@ -53,7 +53,8 @@ function RecordingPlayer({ callId }: { callId: string }) {
   );
 }
 
-export function CallDetail({ call }: { call: CallRecord }) {
+/** `events` (the call's event timeline) shows under the summary, above the recording. */
+export function CallDetail({ call, events }: { call: CallRecord; events?: ReactNode }) {
   return (
     <CallView
       call={{
@@ -64,7 +65,7 @@ export function CallDetail({ call }: { call: CallRecord }) {
         summary: call.summary,
         transcript: call.transcript,
       }}
-      media={call.recording_url ? <RecordingPlayer callId={call.id} /> : undefined}
+      media={events || call.recording_url ? <>{events}{call.recording_url && <RecordingPlayer callId={call.id} />}</> : undefined}
     />
   );
 }

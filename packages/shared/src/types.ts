@@ -188,6 +188,8 @@ export interface NotificationRecord {
   status: "logged" | "sent" | "failed";
   provider_id: string | null;
   error: string | null;
+  /** The call that sent it, when sent during a call (recorded from 18 Dec 2026). */
+  call_id?: string | null;
   created_at: string;
 }
 
@@ -293,4 +295,47 @@ export interface MaintenanceTicket {
  */
 export function isDemoBusiness(b: Pick<Business, "status" | "slug">, publicDemoSlug: string): boolean {
   return b.status === "demo" || b.slug === publicDemoSlug;
+}
+
+export type CallEventKind = "call_start" | "tool" | "notification" | "limit" | "call_end" | "booking" | "repair" | "lead" | "message";
+
+/** One thing that happened during a call, for the admin's call event timeline. */
+export interface CallEvent {
+  at: string;
+  kind: CallEventKind;
+  label: string;
+  detail: string | null;
+  ok: boolean | null;
+}
+
+/** One call on the Spend timeline, with the running total up to and including it. */
+export interface SpendPoint {
+  id: string;
+  business_id: string | null;
+  business_name: string | null;
+  at: string;
+  duration_seconds: number | null;
+  cost_usd: number;
+  cumulative_usd: number;
+  ended_reason: string | null;
+  customer_number: string | null;
+  summary: string | null;
+}
+
+export interface SpendTimeline {
+  from: string | null;
+  to: string | null;
+  business_id: string | null;
+  calls: SpendPoint[];
+  total_usd: number;
+  /** Only when one business is selected: its cap and when its current demo period started. */
+  cap_usd: number | null;
+  period_start: string | null;
+}
+
+export interface CallEventsResponse {
+  call: CallRecord & { business_name: string | null };
+  events: CallEvent[];
+  /** False for calls before detailed event recording started; their events are derived from other records. */
+  detailed: boolean;
 }

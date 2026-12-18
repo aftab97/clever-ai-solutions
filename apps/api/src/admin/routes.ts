@@ -8,6 +8,7 @@ import {
   deletePhoneNumber, getBusiness, getCoreActivity, getDocument, getRun, getSetting, lettings, listBusinesses,
   listChunks, listDocuments, listDraftIds, listExtracted, listPhoneNumbers, listRuns, listSteps, searchChunks,
   setSetting, updateBusiness, updateDocument, businessSpend, getSpendLimits, LIMITS_SETTING_KEY, type SpendLimits,
+  spendTimeline, callEvents,
 } from "@cas/db";
 import {
   applyExtracted, currentExtractionChoice, EXTRACTION_SETTING_KEY, embedQuery, providerConfigured, rejectExtracted,
@@ -360,6 +361,34 @@ export async function adminRoutes(app: FastifyInstance) {
    * A playable link for a call recording. Vapi keeps recordings in private storage, so the stored recording_url
    * can't be played directly; Vapi's authenticated endpoint answers with a 302 to a short-lived signed URL.
    */
+  /** Calls with cost and a running total, for the Spend page. business = a business id or "all"; from/to = ISO dates
+   * (from=demo: since the business's current demo number was assigned). */
+  app.get<{ Querystring: { business?: string; from?: string; to?: string } }>("/spend", async (req) => {
+    const { business, from, to } = req.query;
+    const businessId = business && business !== "all" ? business : null;
+    if (businessId && !/^[0-9a-f-]{36}$/i.test(businessId)) throw new HttpError(400, "business must be a business id or 'all'");
+    if (businessId) await businessOr404(businessId);
+    const date = (v: string | undefined, name: string) => {
+      if (!v) return null;
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) throw new HttpError(400, `${name} must be a date`);
+      return d;
+    };
+    if (from === "demo") {
+      if (!businessId) throw new HttpError(400, "Pick a business to see its demo period");
+      const since = (await businessSpend(businessId)).since;
+      return spendTimeline({ businessId, from: since ? new Date(since) : null, to: date(to, "to") });
+    }
+    return spendTimeline({ businessId, from: date(from, "from"), to: date(to, "to") });
+  });
+
+  /** One call (transcript included) with what happened during it, for the call slideout. */
+  app.get<{ Params: { callId: string } }>("/calls/:callId/events", async (req) => {
+    const result = await callEvents(req.params.callId);
+    if (!result) throw new HttpError(404, "Call not found");
+    return result;
+  });
+
   app.get<{ Params: { callId: string } }>("/calls/:callId/recording", async (req) => {
     const key = process.env.VAPI_API_KEY;
     if (!key) throw new HttpError(503, "VAPI_API_KEY isn't set on the server");

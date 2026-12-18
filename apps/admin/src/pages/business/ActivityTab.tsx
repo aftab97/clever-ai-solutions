@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Business, CallRecord, CoreActivity, VerticalDefinition } from "@cas/shared/browser";
-import { Badge, EmptyState, Slideout, Stat, Table, TableSkeleton, TabBar, TBody, TD, THead, TR } from "../../components/ui";
+import { Badge, EmptyState, Stat, Table, TableSkeleton, TabBar, TBody, TD, THead, TR } from "../../components/ui";
 import { api, formatDate } from "../../lib/api";
 import { duration } from "../../lib/format";
-import { CallDetail } from "./CallDetail";
+import { CallSlideout } from "./CallSlideout";
 
 
 
@@ -99,9 +99,7 @@ export function ActivityTab({ business, vertical }: { business: Business; vertic
         </Table>
       ))}
 
-      <Slideout open={!!call} onClose={() => setCall(null)} title="Call" subtitle={call ? `${call.customer_number ?? "Unknown caller"} · ${duration(call.duration_seconds)}` : undefined}>
-        {call && <CallDetail call={call} />}
-      </Slideout>
+      <CallSlideout callId={call?.id ?? null} onClose={() => setCall(null)} />
     </div>
   );
 }

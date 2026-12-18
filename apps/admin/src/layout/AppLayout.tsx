@@ -1,4 +1,4 @@
-import { Building2, ChevronLeft, ChevronRight, LogOut, Phone, Settings } from "lucide-react";
+import { Building2, ChevronLeft, ChevronRight, LineChart, LogOut, Phone, Settings } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { setToken } from "../lib/api";
@@ -17,6 +17,7 @@ const NAV = [
   { section: "Workspace", items: [
     { to: "/businesses", label: "Businesses", icon: <Building2 className="h-5 w-5" /> },
     { to: "/numbers", label: "Phone numbers", icon: <Phone className="h-5 w-5" /> },
+    { to: "/spend", label: "Spend", icon: <LineChart className="h-5 w-5" /> },
   ] },
   { section: "Configuration", items: [{ to: "/settings", label: "Settings", icon: <Settings className="h-5 w-5" /> }] },
 ];

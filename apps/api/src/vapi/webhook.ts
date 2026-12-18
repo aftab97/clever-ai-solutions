@@ -1,6 +1,6 @@
 // Vapi server URL: assistant-request (pick the business by the number called), tool-calls, end-of-call-report.
 import { sendCallRecap } from "../portal/recap";
-import { getBusiness, recordCallStart, recordNumberCall, resolveBusinessForCall, upsertCall } from "@cas/db";
+import { endDetail, getBusiness, recordCallEvent, recordCallStart, recordNumberCall, resolveBusinessForCall, upsertCall, withCallScope, type NewCallEvent } from "@cas/db";
 import type { Business, ToolName } from "@cas/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { config } from "../config";
@@ -54,6 +54,37 @@ function authorised(req: FastifyRequest): boolean {
   return auth === `Bearer ${config.vapiWebhookToken}` || secret === config.vapiWebhookToken;
 }
 
+/** Record what happened during a call without holding the call up: failures are only logged. */
+function logEvent(e: NewCallEvent, log: FastifyInstance["log"]) {
+  recordCallEvent(e).catch((err) => log.warn({ event: "call_event", callId: e.call_id, err }, "couldn't record call event"));
+}
+
+const TOOL_LABEL: Record<string, string> = {
+  search_properties: "Searched listings",
+  get_property_details: "Looked up a property",
+  check_viewing_availability: "Checked viewing slots",
+  book_viewing: "Booked a viewing",
+  report_maintenance: "Logged a repair",
+  register_landlord: "Captured a landlord lead",
+  take_message: "Took a message",
+  search_knowledge_base: "Searched the knowledge base",
+};
+const toolLabel = (name: string) => TOOL_LABEL[name] ?? name.replace(/_/g, " ");
+
+/** A short, readable line for the event list: the arguments, then what the tool told the agent to say. */
+function toolDetail(args: Record<string, unknown>, result: string): string {
+  const a = Object.entries(args).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) => `${k}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`).join(", ");
+  let r = result;
+  try {
+    const parsed = JSON.parse(result) as Record<string, unknown>;
+    if (typeof parsed.say === "string") r = parsed.say;
+    else if (Array.isArray(parsed.properties)) r = `${parsed.properties.length} listing${parsed.properties.length === 1 ? "" : "s"} found`;
+    else if (Array.isArray(parsed.slots)) r = `${parsed.slots.length} slot${parsed.slots.length === 1 ? "" : "s"} offered`;
+    else if (typeof parsed.status === "string") r = `status: ${parsed.status}`;
+  } catch { /* plain text result */ }
+  return [a, r.length > 200 ? `${r.slice(0, 199)}…` : r].filter(Boolean).join(" → ");
+}
+
 export function baseUrl(req: FastifyRequest): string {
   if (config.publicBaseUrl) return config.publicBaseUrl;
   const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol;
@@ -77,12 +108,15 @@ export async function runTool(business: Business, name: string, rawArgs: unknown
   }
   const t0 = Date.now();
   try {
-    const result = await handler({ business, callId, customerNumber: customer }, args);
+    // Inside the call's scope, so any text or email the tool sends is tied to this call.
+    const result = await withCallScope(callId, business.id, () => handler({ business, callId, customerNumber: customer }, args));
     const text = typeof result === "string" ? result : JSON.stringify(result);
     log.info({ event: "tool", callId, business: business.slug, tool: name, ms: Date.now() - t0, ok: true, args, resultPreview: text.slice(0, 1000) }, `tool ${name} ok`);
+    if (callId) logEvent({ call_id: callId, business_id: business.id, kind: "tool", label: toolLabel(name), detail: toolDetail(args, text), ok: true, data: { tool: name, ms: Date.now() - t0, args, result: text.slice(0, 1000) } }, log);
     return text;
   } catch (err) {
     log.error({ event: "tool", callId, business: business.slug, tool: name, ms: Date.now() - t0, ok: false, args, err }, `tool ${name} failed`);
+    if (callId) logEvent({ call_id: callId, business_id: business.id, kind: "tool", label: `${toolLabel(name)} (failed)`, detail: (err as Error).message, ok: false, data: { tool: name, args } }, log);
     return "Something went wrong on our side. Apologise and take a message so the team can call back.";
   }
 }
@@ -111,12 +145,14 @@ export async function vapiRoutes(app: FastifyInstance) {
         if (callId) {
           await recordCallStart({ id: callId, business_id: business.id, called_number: calledNumber(message), customer_number: customerNumber(message) })
             .catch((err) => req.log.warn({ err }, "couldn't record call start"));
+          logEvent({ call_id: callId, business_id: business.id, kind: "call_start", label: "Call started", detail: [customerNumber(message) && `From ${customerNumber(message)}`, calledNumber(message) && `to ${calledNumber(message)}`].filter(Boolean).join(" "), ok: null }, req.log);
         }
         let line: "client" | "demo" = "demo";
         try {
           const limit = await checkCallLimits({ business, calledNumber: calledNumber(message), phoneNumberId: phoneNumberId(message), customerNumber: customerNumber(message) });
           if (!limit.ok) {
             req.log.warn({ event: limit.event, callId, business: business.slug, called: calledNumber(message), customer: customerNumber(message), ...limit.detail }, `call refused: ${limit.event}`);
+            if (callId) logEvent({ call_id: callId, business_id: business.id, kind: "limit", label: "Call refused: limit reached", detail: `${limit.event}${Object.keys(limit.detail ?? {}).length ? ` · ${JSON.stringify(limit.detail)}` : ""}`, ok: false }, req.log);
             if (callId) await upsertCall({ id: callId, business_id: business.id, called_number: calledNumber(message), customer_number: customerNumber(message), started_at: null, ended_at: new Date().toISOString(), duration_seconds: 0, ended_reason: `limit: ${limit.event}`, summary: null, transcript: null, recording_url: null, cost_usd: null }).catch(() => undefined);
             return { error: LIMIT_MESSAGE };
           }
@@ -168,10 +204,12 @@ export async function vapiRoutes(app: FastifyInstance) {
           callBusiness.delete(message.call.id);
         }
         const duration = started && ended ? Math.round((ended.getTime() - started.getTime()) / 1000) : null;
+        if (message.call?.id) logEvent({ call_id: message.call.id, business_id: business?.id ?? null, kind: "call_end", label: "Call ended", detail: endDetail(message.endedReason ?? null, duration, message.cost ?? 0), ok: null, at: ended ?? undefined, data: { endedReason: message.endedReason ?? null, durationSeconds: duration, costUsd: message.cost ?? null } }, req.log);
         req.log.info({ event: "call_end", callId, business: business?.slug ?? null, endedReason: message.endedReason ?? null, durationSeconds: duration, costUsd: message.cost ?? null }, `call ended: ${message.endedReason ?? "unknown"}`);
         if (message.analysis?.summary) req.log.info({ event: "call_summary", callId, business: business?.slug ?? null, summary: message.analysis.summary }, "call summary");
         if (business && message.call?.id) {
-          await sendCallRecap(business, message.call.id, message.analysis?.summary ?? null, req.log)
+          const id = message.call.id;
+          await withCallScope(id, business.id, () => sendCallRecap(business, id, message.analysis?.summary ?? null, req.log))
             .catch((err) => req.log.error({ event: "call_recap", callId, err }, "recap email failed"));
         }
         return { ok: true };

@@ -18,3 +18,9 @@ export const duration = (s: number | null | undefined) => (s == null ? "—" : `
 
 export const formatTime = (v?: string | null) =>
   v ? new Date(v).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+
+export const usd = (n: number | string | null | undefined, digits = 2) => (n == null || n === "" ? "—" : `$${Number(n).toFixed(digits)}`);
+
+/** London clock time with seconds, for event timelines. */
+export const clockTime = (v?: string | null) =>
+  v ? new Date(v).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";

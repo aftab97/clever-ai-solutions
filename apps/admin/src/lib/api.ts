@@ -45,4 +45,4 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
 }
 
 // Formatting helpers live in format.ts (shared with the client portal); re-exported for existing imports.
-export { formatDate, formatDay, relativeTime, gbp } from "./format";
+export { formatDate, formatDay, relativeTime, gbp, usd, duration, formatTime, clockTime } from "./format";

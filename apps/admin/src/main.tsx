@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "./layout/AppLayout";
@@ -10,6 +10,9 @@ import { LoginPage } from "./pages/LoginPage";
 import { NumbersPage } from "./pages/NumbersPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import "./styles.css";
+
+// The Spend page carries the chart library, so it loads only when opened.
+const SpendPage = lazy(() => import("./pages/SpendPage").then((m) => ({ default: m.SpendPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } },
@@ -33,6 +36,7 @@ function App() {
           <Route path="/businesses" element={<BusinessesPage />} />
           <Route path="/businesses/:id/:tab?" element={<BusinessPage />} />
           <Route path="/numbers" element={<NumbersPage />} />
+          <Route path="/spend" element={<Suspense fallback={null}><SpendPage /></Suspense>} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/businesses" replace />} />
         </Route>

@@ -1,4 +1,5 @@
 import type { CallRecord, CoreActivity, Lead, Message, NotificationRecord } from "@cas/shared";
+import { currentCallId, notificationEvent, recordCallEvent } from "./calls";
 import { db } from "./client";
 
 export async function upsertCall(call: Omit<CallRecord, "created_at">): Promise<void> {
@@ -35,10 +36,17 @@ export async function insertMessage(msg: Omit<Message, "id" | "created_at">): Pr
   return rows[0]!;
 }
 
-export async function insertNotification(n: Omit<NotificationRecord, "id" | "created_at">): Promise<void> {
+export async function insertNotification(n: Omit<NotificationRecord, "id" | "created_at" | "call_id">): Promise<void> {
+  // Texts/emails sent while handling a call (inside withCallScope) are tied to that call.
+  const callId = currentCallId();
   await db()`
-    insert into notifications (business_id, channel, to_number, body, status, provider_id, error)
-    values (${n.business_id}, ${n.channel}, ${n.to_number}, ${n.body}, ${n.status}, ${n.provider_id}, ${n.error})`;
+    insert into notifications (business_id, channel, to_number, body, status, provider_id, error, call_id)
+    values (${n.business_id}, ${n.channel}, ${n.to_number}, ${n.body}, ${n.status}, ${n.provider_id}, ${n.error}, ${callId})`;
+  if (callId) {
+    const e = notificationEvent(n.channel, n.status, n.to_number, n.body, n.error);
+    recordCallEvent({ call_id: callId, business_id: n.business_id, kind: "notification", label: e.label, detail: e.detail, ok: e.ok })
+      .catch((err) => console.error(JSON.stringify({ severity: "WARNING", event: "call_event", callId, message: `couldn't record notification event: ${(err as Error).message}` })));
+  }
 }
 
 export async function getCoreActivity(businessId: string, limit = 100): Promise<CoreActivity> {
@@ -57,6 +65,7 @@ export interface PurgeCounts {
   leads: number;
   messages: number;
   notifications: number;
+  events: number;
   viewings: number;
   tickets: number;
   extracted: number;
@@ -74,6 +83,7 @@ export async function purgeCallerData(businessId: string): Promise<PurgeCounts> 
       leads: await count(tx`delete from leads where business_id = ${businessId} returning id`),
       messages: await count(tx`delete from messages where business_id = ${businessId} returning id`),
       notifications: await count(tx`delete from notifications where business_id = ${businessId} returning id`),
+      events: await count(tx`delete from call_events where business_id = ${businessId} returning id`),
       viewings: await count(tx`delete from la_viewings where business_id = ${businessId} returning id`),
       tickets: await count(tx`delete from la_maintenance_tickets where business_id = ${businessId} returning id`),
       extracted: 0,

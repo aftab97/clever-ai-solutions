@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Business } from "@cas/shared/browser";
 import { Alert, Button, Card, CardContent, CardHeader, FormField, Input } from "../../components/ui";
 import { api, formatDate } from "../../lib/api";
@@ -26,7 +27,8 @@ export function SpendCard({ business }: { business: Business }) {
   const pct = s?.cap_usd ? Math.min(100, (s.spent_usd / s.cap_usd) * 100) : 0;
   return (
     <Card>
-      <CardHeader title="Demo spend" subtitle="Voice costs on this business's demo number. A new number assignment resets it." />
+      <CardHeader title="Demo spend" subtitle="Voice costs on this business's demo number. A new number assignment resets it."
+        actions={<Link to={`/spend?business=${business.id}&range=${spend.data?.since ? "demo" : "30d"}`} className="text-sm font-medium text-primary-600 hover:text-primary-700">View spend timeline</Link>} />
       <CardContent className="space-y-4">
         {spend.error && <Alert tone="red">{(spend.error as Error).message}</Alert>}
         {s && (s.has_client_number ? (
