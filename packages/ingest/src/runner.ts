@@ -172,7 +172,9 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
 /** Re-crawl the most recent start URL. Existing pages are updated in place, not duplicated. */
 export async function startRefresh(businessId: string): Promise<PipelineRun> {
   const business = await getBusiness(businessId);
-  const url = (await lastCrawlUrl(businessId)) ?? business?.website;
+  // The website itself, not the last crawl's start page: a targeted crawl of one sub-page made later refreshes
+  // start there and miss the results pages.
+  const url = business?.website ?? (await lastCrawlUrl(businessId));
   if (!url) throw new Error("No website or previous crawl to refresh. Start a crawl first.");
   return startCrawl(businessId, url, 25, "refresh");
 }

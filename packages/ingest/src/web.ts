@@ -66,10 +66,26 @@ export async function discoverUrls(
   const ranked = rankUrls(allowed, start);
   // The runner keeps separate budgets for info pages, listing pages and property pages, and skips dead
   // links without counting them, so hand it a generous candidate list rather than exactly maxPages.
-  return { urls: ranked.slice(0, Math.max(maxPages * 6, 150)), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+  // Keep results and info pages; a sitemap of 1,700 property pages must not push them out (Cardwells).
+  const limit = Math.max(maxPages * 6, 150);
+  let details = 0;
+  const urls = ranked.filter((u) => {
+    const url = new URL(u);
+    return !isListingDetailPath(url.pathname + url.search) || ++details <= MAX_DETAIL_CANDIDATES;
+  }).slice(0, limit);
+  return { urls, fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
 }
 
 const MAX_CHILD_SITEMAPS = 6;
+const MAX_DETAIL_CANDIDATES = 40;
+
+function absolute(u: string, origin: string): string | null {
+  try {
+    return normaliseUrl(new URL(u, origin).toString());
+  } catch {
+    return null;
+  }
+}
 
 /** Page URLs from /sitemap.xml, following a sitemap index into its child sitemaps (WordPress, Yoast, Rank Math). */
 export async function sitemapUrls(origin: string): Promise<string[]> {
@@ -83,13 +99,22 @@ export async function sitemapUrls(origin: string): Promise<string[]> {
     }
   };
   const root = await read(`${origin}/sitemap.xml`) || await read(`${origin}/sitemap_index.xml`);
+  // Some sitemaps list relative addresses ("/stanley-street-salford/28349358/"): resolve them, and skip anything
+  // that still isn't a URL instead of failing the whole crawl (VitalSpace, 18 Dec 2026).
+  const push = (u: string) => {
+    const abs = absolute(u, origin);
+    if (abs) out.push(abs);
+  };
   const locs = (xml: string) => [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/g)].map((m) => m[1]!.replace(/&amp;/g, "&"));
   if (/<sitemapindex/i.test(root)) {
     // Child sitemaps: pages and properties first, posts and tags last.
     const children = locs(root).sort((a, b) => Number(/post|tag|categor|author|news|blog/i.test(a)) - Number(/post|tag|categor|author|news|blog/i.test(b)));
-    for (const child of children.slice(0, MAX_CHILD_SITEMAPS)) for (const u of locs(await read(child))) out.push(normaliseUrl(u));
+    for (const child of children.slice(0, MAX_CHILD_SITEMAPS)) {
+      const childUrl = absolute(child, origin);
+      if (childUrl) for (const u of locs(await read(childUrl))) push(u);
+    }
   } else {
-    for (const u of locs(root)) out.push(normaliseUrl(u));
+    for (const u of locs(root)) push(u);
   }
   return out;
 }

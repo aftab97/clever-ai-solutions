@@ -99,3 +99,30 @@ assert.equal(sameListing({ address: "Salford Quays" }, { address: "Salford Quays
 // Two barns at one postcode: not merged.
 assert.equal(sameListing({ address: "The Shippon, Moss Lane, BL9 6AA", bedrooms: 3 }, { address: "The Old Barn, Moss Lane, BL9 6AA", bedrooms: 3 }), false);
 console.log("✓ the same property from a results card and its own page is one record; neighbours aren't merged");
+
+// Hotfix: relative sitemap URLs, discovery balance, street-only duplicates.
+{
+  const { sitemapUrls, discoverUrls } = await import("../src/web");
+  const realFetch = globalThis.fetch;
+  const props = Array.from({ length: 300 }, (_, i) => `<url><loc>/property/${i}-street-salford/${28349000 + i}/</loc></url>`).join("");
+  globalThis.fetch = (async (input: string | URL) => {
+    const u = String(input);
+    const body = u.endsWith("/sitemap.xml") ? `<urlset>${props}<url><loc>https://x.co.uk/about-us</loc></url><url><loc>https://x.co.uk/to-let</loc></url><url><loc>::bad::</loc></url></urlset>`
+      : u.endsWith("robots.txt") ? "" : `<html><head><title>Home</title></head><body><main><p>${"Independent letting agent in Salford with lots of homes. ".repeat(5)}</p><a href="/contact">Contact</a><a href="/fees">Fees</a></main></body></html>`;
+    return new Response(body, { status: 200, headers: { "content-type": u.endsWith(".xml") ? "application/xml" : "text/html" } });
+  }) as typeof fetch;
+  try {
+    const sm = await sitemapUrls("https://x.co.uk");
+    assert.ok(sm.includes("https://x.co.uk/property/0-street-salford/28349000"), "relative sitemap URL resolved");
+    const d = await discoverUrls("https://x.co.uk", 25, "never");
+    assert.ok(d.urls.includes("https://x.co.uk/about-us") && d.urls.includes("https://x.co.uk/to-let") && d.urls.includes("https://x.co.uk/fees"));
+    assert.ok(d.urls.filter((u) => u.includes("/property/")).length <= 40);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("✓ relative sitemap URLs resolve; property pages can't push results and info pages out of discovery");
+}
+assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale, M33 7AA", bedrooms: 3, price: 350000, listing_type: "sale" }), true);
+assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", bedrooms: 2, price: 350000, listing_type: "sale" }), false);
+assert.equal(sameListing({ address: "Dane Road", price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", price: 350000, listing_type: "sale" }), false);
+console.log("✓ street-only addresses merge only when price and bedrooms both match");
