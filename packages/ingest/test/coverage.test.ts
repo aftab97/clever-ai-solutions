@@ -151,3 +151,8 @@ assert.equal(isPaginationOf("https://x.co.uk/properties/?paged=3", "https://x.co
 assert.equal(pageKind("https://x.co.uk/property-for-sale/3-bed-semi-hindley"), "detail");
 assert.equal(isSeoAreaPage("https://x.co.uk/properties/bungalow-for-sale/in-ince"), true);
 console.log("✓ ?paged= pagination, /property-for-sale/<slug> pages, faceted area pages capped");
+
+assert.equal(isPaginationOf("https://x.co.uk/page/2", "https://x.co.uk"), false);
+assert.equal(isPaginationOf("https://x.co.uk/blog/page/3", "https://x.co.uk/blog/page/2"), false);
+assert.match(parseHtml(`<html><body><main><div><span>Bedrooms</span><span>4</span></div><p>Detached family home on Station Road, Cheadle Hulme with garden</p></main></body></html>`, "https://x.co.uk/property/1").text, /Bedrooms/);
+console.log("✓ blog /page/N archives aren't results pagination; 'Bedrooms' labels kept");

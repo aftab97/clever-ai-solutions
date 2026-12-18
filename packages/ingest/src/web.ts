@@ -167,9 +167,11 @@ export function isPaginationOf(candidate: string, indexUrl: string): boolean {
   // Property Jungle and similar: /search/2.html, /lettings/3/ (a results path ending in a small page number).
   const numbered = /^(.*\/(search|results|properties|property-search|lettings|sales|to-?let|for-?sale|rent|buy))\/(\d{1,3})(\.html?)?\/?$/i;
   const ma = a.pathname.match(numbered), mb = b.pathname.match(numbered);
-  const baseB = mb ? mb[1] : b.pathname.replace(/(\.html?)?\/?$/, "");
+  const baseB = mb ? mb[1]! : b.pathname.replace(/(\.html?)?\/?$/, "");
   if (ma && ma[1]!.toLowerCase() === baseB.toLowerCase() && a.search === b.search) return true;
   if (basePath(a.pathname) !== basePath(b.pathname)) return false;
+  // /page/2 under the home page or a blog is an archive of posts, not more listings (PropertyONE).
+  if (!isListingPath(basePath(a.pathname) + a.search) && !isListingPath(basePath(b.pathname) + b.search)) return false;
   if (pathPage.test(a.pathname)) return true;
 
   const changed = [...a.searchParams.keys()].filter((k) => a.searchParams.get(k) !== b.searchParams.get(k));
@@ -396,7 +398,7 @@ export function needsBrowser(url: string, plain: FetchResult | null, mode: Crawl
   return null;
 }
 
-const KEEP_SHORT = /£|\d|^(let|sold|new|reduced)!?$|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold)\b|\[Status:/i;
+const KEEP_SHORT = /£|\d|^(let|sold|new|reduced)!?$|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold|bed(room)?s?|bath(room)?s?|receptions?)\b|\[Status:/i;
 const BLOCK_TAGS = new Set(["p", "li", "td", "dd", "dt", "blockquote"]);
 
 /** Minimal HTML → markdown: headings, paragraphs and list items; loose text kept as paragraphs. */
