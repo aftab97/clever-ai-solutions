@@ -28,7 +28,7 @@ export function SpendCard({ business }: { business: Business }) {
   return (
     <Card>
       <CardHeader title="Demo spend" subtitle="Voice costs on this business's demo number. A new number assignment resets it."
-        actions={<Link to={`/spend?business=${business.id}&range=${spend.data?.since ? "demo" : "30d"}`} className="text-sm font-medium text-primary-600 hover:text-primary-700">View spend timeline</Link>} />
+        actions={<Link to={`/businesses/${business.id}/spend`} className="text-sm font-medium text-primary-600 hover:text-primary-700">View spend timeline</Link>} />
       <CardContent className="space-y-4">
         {spend.error && <Alert tone="red">{(spend.error as Error).message}</Alert>}
         {s && (s.has_client_number ? (
