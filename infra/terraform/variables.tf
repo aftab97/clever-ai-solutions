@@ -88,6 +88,12 @@ variable "deploy_id" {
   default     = "manual"
 }
 
+variable "email_sender" {
+  description = "Google Workspace mailbox the app sends as (domain-wide delegation impersonates it). EMAIL_FROM must be one of its aliases."
+  type        = string
+  default     = "aftab@cleveraisolutions.co.uk"
+}
+
 variable "email_from" {
   description = "From address for booking confirmation emails: an alias of the EMAIL_SENDER_USER mailbox."
   type        = string

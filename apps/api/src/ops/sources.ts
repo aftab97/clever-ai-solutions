@@ -1,3 +1,4 @@
+import { emailConfig } from "../email";
 // Read-only diagnostics from every part of the call path: Cloud Run logs, Vapi, Twilio, the database.
 // Each source returns { ok, ... } and never throws, so one broken source doesn't hide the others.
 import { db } from "@cas/db";
@@ -284,7 +285,8 @@ export async function status() {
       twilioBundle: !!process.env.TWILIO_BUNDLE_SID,
       twilioAddress: !!process.env.TWILIO_ADDRESS_SID,
       notifier: config.notifier,
-      emailSender: !!process.env.EMAIL_SENDER_USER,
+      emailSender: emailConfig().senderUser || null,
+      emailProblem: emailConfig().senderProblem ?? null,
       emailFrom: process.env.EMAIL_FROM ?? null,
     },
     ops: { public: config.opsPublic, redacted: config.opsRedact },

@@ -195,6 +195,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = local.renderer_url
       }
       env {
+        name  = "EMAIL_SENDER"
+        value = var.email_sender
+      }
+      env {
         name  = "EMAIL_FROM"
         value = var.email_from
       }

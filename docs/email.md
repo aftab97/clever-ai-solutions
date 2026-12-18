@@ -18,9 +18,11 @@ no key file), Google swaps it for a Gmail token acting as `EMAIL_SENDER_USER` (d
    - Client ID: Terraform output `email_delegation_client_id` (the `cas-api` service account's unique ID,
      shown at the end of every deploy's Terraform apply)
    - OAuth scope: `https://www.googleapis.com/auth/gmail.send`
-3. **Sender mailbox.** `./scripts/setup.sh secrets` → `EMAIL_SENDER_USER` = your Workspace address
-   (the mailbox that owns the alias, e.g. `you@cleveraisolutions.co.uk`). Enter for everything else.
+3. **Sender mailbox.** Terraform variable `email_sender` (default `aftab@cleveraisolutions.co.uk`): the Workspace
+   mailbox that owns the `bookings@` alias. It is a plain setting, not a secret. (The old `EMAIL_SENDER_USER`
+   secret is only used if it holds a valid email address.)
 4. **Redeploy** (Actions → Run workflow, or push).
 
-Check: `/api/ops/status` shows `configured.emailSender: true`. Every email attempt is recorded in
+Check: `/api/ops/status` shows `configured.emailSender` (the mailbox) and `emailProblem: null`; then
+`POST /api/admin/email/test {"to": "you@example.com"}` sends a test email and returns Gmail's answer. Every email attempt is recorded in
 `notifications` (channel `email`) with Gmail's error if it failed, e.g. "domain-wide delegation isn't set up".

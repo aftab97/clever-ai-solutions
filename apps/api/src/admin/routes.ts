@@ -16,6 +16,7 @@ import {
 } from "@cas/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
+import { emailConfig, sendEmail } from "../email";
 import { buyUkNumber, retryProvisionSteps, startProvision } from "../telephony/provision";
 import { AGENT_MODEL_SETTING_KEY, agentModelFor, buildAssistant } from "../vapi/assistant";
 import { baseUrl, runTool } from "../vapi/webhook";
@@ -167,6 +168,20 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   // ---------------------------------------------------------------- phone numbers
+  /** Send a test email from the booking address, to check Workspace delegation end to end. */
+  app.post<{ Body: { to?: string } }>("/email/test", async (req) => {
+    const to = req.body?.to?.trim();
+    if (!to) throw new HttpError(400, "to is required");
+    const cfg = emailConfig();
+    const result = await sendEmail({
+      to,
+      subject: "Clever AI Solutions: test email",
+      text: `This is a test email from ${cfg.fromAddress}. If you can read it, booking confirmations will send.`,
+      html: `<p>This is a test email from <b>${cfg.fromAddress}</b>.</p><p>If you can read it, booking confirmations will send.</p>`,
+    });
+    return { ...result, from: cfg.fromAddress, sender: cfg.senderUser || null };
+  });
+
   app.get("/phone-numbers", async () => listPhoneNumbers());
 
   app.post<{ Body: { number: string; purpose: PhoneNumberPurpose; vapi_phone_number_id?: string; label?: string } }>("/phone-numbers", async (req) => {

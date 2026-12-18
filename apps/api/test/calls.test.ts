@@ -125,7 +125,7 @@ assert.equal(demoBooking.email_sent, false, "email isn't set up in tests");
 assert.doesNotMatch(demoBooking.say, /email|text/i);
 const emailRow = await db()`select channel, status, error, to_number from notifications where business_id = ${business!.id} and channel = 'email' order by created_at desc limit 1`;
 assert.equal(emailRow[0]?.status, "failed");
-assert.match(emailRow[0]?.error ?? "", /EMAIL_SENDER_USER/);
+assert.match(emailRow[0]?.error ?? "", /Email isn.t set up/);
 assert.equal(emailRow[0]?.to_number, "test.caller@example.com");
 console.log("✓ demo greeting, demo-marked email and text, email recorded and never claimed when not sent");
 
@@ -247,3 +247,17 @@ await db()`delete from notifications where business_id = ${business!.id} and to_
 await db()`delete from la_viewings where full_name = 'Test Caller'`;
 await db()`delete from la_maintenance_tickets where tenant_name = 'Test Tenant'`;
 await closeDb();
+
+// A sender setting that isn't an email address (e.g. a pasted shell command) is reported, not sent with.
+{
+  const { emailConfig } = await import("../src/email");
+  const before = process.env.EMAIL_SENDER_USER;
+  process.env.EMAIL_SENDER_USER = "cd ~/Desktop/clever-ai-solutions && ./scripts/setup.sh secrets";
+  assert.equal(emailConfig().senderUser, "");
+  assert.match(emailConfig().senderProblem ?? "", /isn't an email address/);
+  process.env.EMAIL_SENDER = "aftab@cleveraisolutions.co.uk";
+  assert.equal(emailConfig().senderUser, "aftab@cleveraisolutions.co.uk");
+  delete process.env.EMAIL_SENDER;
+  if (before === undefined) delete process.env.EMAIL_SENDER_USER; else process.env.EMAIL_SENDER_USER = before;
+  console.log("✓ invalid sender mailbox reported; EMAIL_SENDER wins");
+}

@@ -11,11 +11,31 @@ const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 export type EmailMessage = { to: string; subject: string; html: string; text: string; fromName?: string; replyTo?: string };
 export type EmailResult = { ok: true; id: string } | { ok: false; reason: string };
 
-export const emailConfig = () => ({
-  senderUser: process.env.EMAIL_SENDER_USER?.trim() || "",
-  fromAddress: process.env.EMAIL_FROM?.trim() || process.env.EMAIL_SENDER_USER?.trim() || "",
-  fromName: process.env.EMAIL_FROM_NAME?.trim() || "Clever AI Solutions",
-});
+const looksLikeEmail = (s: string) => /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(s);
+
+/**
+ * The Workspace mailbox to send as. EMAIL_SENDER (plain env, set by Terraform) wins; the older EMAIL_SENDER_USER
+ * secret is used only if it actually holds an email address (it once held a pasted shell command, which made Google
+ * refuse every token with "Invalid impersonation sub").
+ */
+function senderMailbox(): { user: string; problem?: string } {
+  const plain = process.env.EMAIL_SENDER?.trim() ?? "";
+  const secret = process.env.EMAIL_SENDER_USER?.trim() ?? "";
+  if (looksLikeEmail(plain)) return { user: plain };
+  if (looksLikeEmail(secret)) return { user: secret };
+  if (plain || secret) return { user: "", problem: "The sender mailbox (EMAIL_SENDER / EMAIL_SENDER_USER) isn't an email address" };
+  return { user: "", problem: "Email isn't set up (no EMAIL_SENDER)" };
+}
+
+export const emailConfig = () => {
+  const sender = senderMailbox();
+  return {
+    senderUser: sender.user,
+    senderProblem: sender.problem,
+    fromAddress: process.env.EMAIL_FROM?.trim() || sender.user,
+    fromName: process.env.EMAIL_FROM_NAME?.trim() || "Clever AI Solutions",
+  };
+};
 
 export const emailConfigured = () => !!emailConfig().senderUser;
 
@@ -97,7 +117,7 @@ const EMAIL_RE = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 
 export async function sendEmail(m: EmailMessage): Promise<EmailResult> {
   const cfg = emailConfig();
-  if (!cfg.senderUser) return { ok: false, reason: "Email isn't set up (no EMAIL_SENDER_USER)" };
+  if (!cfg.senderUser) return { ok: false, reason: cfg.senderProblem ?? "Email isn't set up" };
   if (!EMAIL_RE.test(m.to)) return { ok: false, reason: `Not a valid email address: ${m.to}` };
   try {
     const token = await gmailAccessToken(cfg.senderUser);
