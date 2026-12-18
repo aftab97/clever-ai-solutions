@@ -156,3 +156,13 @@ assert.equal(isPaginationOf("https://x.co.uk/page/2", "https://x.co.uk"), false)
 assert.equal(isPaginationOf("https://x.co.uk/blog/page/3", "https://x.co.uk/blog/page/2"), false);
 assert.match(parseHtml(`<html><body><main><div><span>Bedrooms</span><span>4</span></div><p>Detached family home on Station Road, Cheadle Hulme with garden</p></main></body></html>`, "https://x.co.uk/property/1").text, /Bedrooms/);
 console.log("✓ blog /page/N archives aren't results pagination; 'Bedrooms' labels kept");
+
+{
+  const { sameStreetLevelListing } = await import("../src/apply");
+  const flat = { address: "Reed Close, Farnworth, BL4", bedrooms: 2, rent_pcm: 850, price: null, listing_type: "rent" as const };
+  assert.equal(sameStreetLevelListing(flat, "Reed Close, Farnworth", 2, 850), true);
+  assert.equal(sameStreetLevelListing(flat, "Reed Close, Farnworth", 3, 850), false);
+  assert.equal(sameStreetLevelListing(flat, "Reed Close, Farnworth", 2, 950), false);
+  assert.equal(sameStreetLevelListing({ ...flat, address: "12 Reed Close, Farnworth" }, "12 Reed Close", 3, 950), true);
+  console.log("✓ applying street-only listings: same street, different flats stay separate");
+}
