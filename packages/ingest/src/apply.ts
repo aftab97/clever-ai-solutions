@@ -71,13 +71,14 @@ async function sameProperty(businessId: string, address: string, type: ListingTy
 
 async function applyListing(businessId: string, d: Record<string, unknown>, sourceUrl: string | null): Promise<string> {
   const address = String(d.address ?? "").trim();
-  const bedrooms = Number(d.bedrooms);
+  // Number(null) is 0: an unknown bedroom count must not turn into a studio.
+  const bedrooms = d.bedrooms === null || d.bedrooms === undefined || d.bedrooms === "" ? NaN : Number(d.bedrooms);
   // Rows extracted before sales were supported have no listing_type: they are rentals.
   const type: ListingType = d.listing_type === "sale" ? "sale" : "rent";
   const rent = Number(d.rent_pcm);
   const price = Number(d.price);
   if (!address) throw new Error("Listing has no address");
-  if (!Number.isFinite(bedrooms)) throw new Error("Listing needs the number of bedrooms");
+  if (!Number.isFinite(bedrooms)) throw new Error("Listing needs the number of bedrooms (the page didn't say): add it before approving");
   if (type === "rent" && (!Number.isFinite(rent) || rent <= 0)) throw new Error("Rental listing needs a monthly rent");
   if (type === "sale" && (!Number.isFinite(price) || price <= 0)) throw new Error("Sale listing needs an asking price");
 

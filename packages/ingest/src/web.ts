@@ -38,8 +38,12 @@ export async function discoverUrls(
   startUrl: string,
   maxPages: number,
   mode: CrawlRenderMode = "auto",
-): Promise<{ urls: string[]; fromSitemap: number; blocked: number; startPageVia: "http" | "browser" }> {
-  const start = normaliseUrl(startUrl);
+): Promise<{ urls: string[]; start: string; fromSitemap: number; blocked: number; startPageVia: "http" | "browser" }> {
+  const requested = normaliseUrl(startUrl);
+  // Load the start page first: a site that redirects (www ↔ bare domain, http → https) must be crawled on the
+  // address it lands on, or every link looks off-site and the crawl stops at one page (Pearson Ferrier).
+  let page = mode === "always" ? await fetchPageWithBrowser(requested) : await fetchPageWithRetry(requested);
+  const start = page.ok && page.finalUrl ? normaliseUrl(page.finalUrl) : requested;
   const origin = new URL(start).origin;
   const disallow = await robotsDisallow(origin);
   const found = new Set<string>([start]);
@@ -52,7 +56,6 @@ export async function discoverUrls(
     }
   }
 
-  let page = mode === "always" ? await fetchPageWithBrowser(start) : await fetchPage(start);
   const sameSiteLinks = (p: FetchResult) => (p.ok ? p.links.filter((l) => l.startsWith(origin) && !SKIP_EXT.test(l)) : []);
   // A start page built with JavaScript has few or no links in the download: ask the browser instead.
   if (mode === "auto" && fromSitemap === 0 && (sameSiteLinks(page).length < 3 || (!page.ok && page.code === "http_403"))) {
@@ -66,10 +69,26 @@ export async function discoverUrls(
   const ranked = rankUrls(allowed, start);
   // The runner keeps separate budgets for info pages, listing pages and property pages, and skips dead
   // links without counting them, so hand it a generous candidate list rather than exactly maxPages.
-  return { urls: ranked.slice(0, Math.max(maxPages * 6, 150)), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+  // Keep results and info pages; a sitemap of 1,700 property pages must not push them out (Cardwells).
+  const limit = Math.max(maxPages * 6, 150);
+  let details = 0;
+  const urls = ranked.filter((u) => {
+    const url = new URL(u);
+    return !isListingDetailPath(url.pathname + url.search) || ++details <= MAX_DETAIL_CANDIDATES;
+  }).slice(0, limit);
+  return { urls, start, fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
 }
 
 const MAX_CHILD_SITEMAPS = 6;
+const MAX_DETAIL_CANDIDATES = 40;
+
+function absolute(u: string, origin: string): string | null {
+  try {
+    return normaliseUrl(new URL(u, origin).toString());
+  } catch {
+    return null;
+  }
+}
 
 /** Page URLs from /sitemap.xml, following a sitemap index into its child sitemaps (WordPress, Yoast, Rank Math). */
 export async function sitemapUrls(origin: string): Promise<string[]> {
@@ -83,13 +102,22 @@ export async function sitemapUrls(origin: string): Promise<string[]> {
     }
   };
   const root = await read(`${origin}/sitemap.xml`) || await read(`${origin}/sitemap_index.xml`);
+  // Some sitemaps list relative addresses ("/stanley-street-salford/28349358/"): resolve them, and skip anything
+  // that still isn't a URL instead of failing the whole crawl (VitalSpace, 18 Dec 2026).
+  const push = (u: string) => {
+    const abs = absolute(u, origin);
+    if (abs) out.push(abs);
+  };
   const locs = (xml: string) => [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/g)].map((m) => m[1]!.replace(/&amp;/g, "&"));
   if (/<sitemapindex/i.test(root)) {
     // Child sitemaps: pages and properties first, posts and tags last.
     const children = locs(root).sort((a, b) => Number(/post|tag|categor|author|news|blog/i.test(a)) - Number(/post|tag|categor|author|news|blog/i.test(b)));
-    for (const child of children.slice(0, MAX_CHILD_SITEMAPS)) for (const u of locs(await read(child))) out.push(normaliseUrl(u));
+    for (const child of children.slice(0, MAX_CHILD_SITEMAPS)) {
+      const childUrl = absolute(child, origin);
+      if (childUrl) for (const u of locs(await read(childUrl))) push(u);
+    }
   } else {
-    for (const u of locs(root)) out.push(normaliseUrl(u));
+    for (const u of locs(root)) push(u);
   }
   return out;
 }
@@ -103,29 +131,49 @@ const LOW_VALUE = /(careers?|jobs|vacanc|blog|news|privacy|cookie|sitemap|useful
  * a property's photo/floorplan/map sub-pages, and SEO pages generated per postcode or town
  * ("/estate-agents-in-bl9", "/property-for-sale-in-whitefield"), which used up the whole budget on some sites.
  */
-const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
+const JUNK_PATH = /(privacy|cookie|gdpr|careers?|\/author\/|\/category\/|\/tag\/|sample-page|track-?order|checkout|wishlist|my-?orders|google-?reviews?|\/jobs?\b|vacanc|login|log-in|sign-?in|register|my-?account|\/cart|basket|wp-json|feed\/?$|\/(photos?|gallery|floor-?plans?|map|street-?view|virtual-tour|epc|print|share|enquir(e|y)|book-a-viewing|arrange-viewing)\/?$)/i;
 const TRANSLATION = /^\/(fr|es|de|it|pt|pl|ro|ru|ar|ur|hi|zh|zh-cn|zh-hans|zh-hant|ja|ko|tr|nl)(\/|$)/i;
 const SEO_AREA_PAGE = /\/[a-z-]*(agents?|lettings?|letting|propert(y|ies)|homes?|houses?|flats?|apartments?|rent(als?)?|sale)[a-z-]*-(in|near|around)-[a-z0-9-]+\/?$|\/[a-z-]+-[a-z]{1,2}\d{1,2}[a-z]?\/?$/i;
+
+/** Page titles that give junk away when the URL doesn't (WordPress "?page_id=3", "?taxonomy=…"). */
+export const JUNK_TITLE = /^(privacy|cookie|gdpr|terms of (use|website)|website terms|careers?|jobs|vacancies|log ?in|sign ?in|my account|anti.money laundering)\b|\b(privacy (policy|notice)|cookie (policy|notice))\b/i;
+
+/** Spam injected into hacked sites and shown to crawlers (one agency's site served a slot-gambling page). */
+export function looksLikeSpam(text: string): boolean {
+  const hits = text.match(/\b(slot ?gacor|gacor|togel|judi|maxwin|situs|casino online|slot online|bandar|sbobet|pragmatic play|viagra|cialis)\b/gi);
+  return (hits?.length ?? 0) >= 3;
+}
 
 /** Is this a page to leave out of the crawl entirely? */
 export function isJunkPage(url: string): boolean {
   const u = new URL(url);
-  return JUNK_PATH.test(u.pathname) || TRANSLATION.test(u.pathname);
+  return JUNK_PATH.test(u.pathname) || TRANSLATION.test(u.pathname) || /[?&](taxonomy|tag|cat|author|feed|replytocom|s)=/i.test(u.search);
 }
 
-/** SEO landing page generated per area or postcode (crawled only if nothing better is left). */
-export const isSeoAreaPage = (url: string) => SEO_AREA_PAGE.test(new URL(url).pathname);
+/** SEO landing page generated per area or postcode, or a faceted results page ("/properties/bungalow-for-sale/in-ince"). */
+export const isSeoAreaPage = (url: string) => {
+  const path = new URL(url).pathname;
+  return SEO_AREA_PAGE.test(path) || /\/(in|near|around)-[a-z0-9-]+\/?$/i.test(path);
+};
 
 /** A further page of the same listing results: ?page=2, /page/2, &pg=3, &start=20, /p2. */
-const PAGE_PARAM = /^(page|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i;
+const PAGE_PARAM = /^(page|paged|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i;
 export function isPaginationOf(candidate: string, indexUrl: string): boolean {
   let a: URL, b: URL;
   try { a = new URL(candidate); b = new URL(indexUrl); } catch { return false; }
   if (a.origin !== b.origin || a.toString() === b.toString()) return false;
   const pathPage = /\/(page|p)\/?\d+\/?$/i;
   const basePath = (p: string) => p.replace(pathPage, "").replace(/\/$/, "");
+  // Property Jungle and similar: /search/2.html, /lettings/3/ (a results path ending in a small page number).
+  const numbered = /^(.*\/(search|results|properties|property-search|lettings|sales|to-?let|for-?sale|rent|buy))\/(\d{1,3})(\.html?)?\/?$/i;
+  const ma = a.pathname.match(numbered), mb = b.pathname.match(numbered);
+  const baseB = mb ? mb[1]! : b.pathname.replace(/(\.html?)?\/?$/, "");
+  if (ma && ma[1]!.toLowerCase() === baseB.toLowerCase() && a.search === b.search) return true;
   if (basePath(a.pathname) !== basePath(b.pathname)) return false;
+  // /page/2 under the home page or a blog is an archive of posts, not more listings (PropertyONE).
+  if (!isListingPath(basePath(a.pathname) + a.search) && !isListingPath(basePath(b.pathname) + b.search)) return false;
   if (pathPage.test(a.pathname)) return true;
+
   const changed = [...a.searchParams.keys()].filter((k) => a.searchParams.get(k) !== b.searchParams.get(k));
   return changed.length > 0 && changed.every((k) => PAGE_PARAM.test(k) && /^\d+$/.test(a.searchParams.get(k) ?? ""));
 }
@@ -143,7 +191,7 @@ export function urlPriority(url: string, start: string): number {
 
 // One property's page: /property/12-high-st, /properties/the-residence-m1, /homes/1256, /to-let/123-flat-2.
 // Not an index (/property-search, /properties?page=2). Sales pages count too (since 17 Dec 2026).
-const DETAIL_SEGMENT = /\/(property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|for-?sale|sales?|buy|flats?|apartments?)\/[^/?#]+/i;
+const DETAIL_SEGMENT = /\/(property-for-sale|property-to-(rent|let)|property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|for-?sale|sales?|buy|flats?|apartments?)\/[^/?#]+/i;
 const NOT_DETAIL = /(search|results|area-guide|guide|page\/\d|valuation|(photos?|gallery|floor-?plans?|map|epc|print)\/?$)/i;
 export function isListingDetailPath(path: string): boolean {
   if (LOW_VALUE.test(path) || NOT_LISTING.test(path)) return false;
@@ -174,14 +222,14 @@ export function rankUrls(urls: string[], start: string): string[] {
 }
 
 export type FetchResult =
-  | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; pager?: Pager; dataResponses?: number; renderMs?: number; extraPages?: number }
+  | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; finalUrl?: string; pager?: Pager; dataResponses?: number; renderMs?: number; extraPages?: number }
   | { ok: false; error: string; code: string; retryable: boolean };
 
-export async function fetchPage(url: string): Promise<FetchResult> {
+export async function fetchPage(url: string, timeoutMs = 15000): Promise<FetchResult> {
   if (!isPublicHttpUrl(url)) return { ok: false, code: "blocked_url", retryable: false, error: "Not a public web address" };
   let res: Response;
   try {
-    res = await fetch(url, { headers: { "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(15000) });
+    res = await fetch(url, { headers: { "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = (err as Error).name === "TimeoutError";
     return { ok: false, code: timedOut ? "timeout" : "network_error", retryable: true, error: timedOut ? "The page took too long to respond" : `Network error: ${(err as Error).message}` };
@@ -195,15 +243,16 @@ export async function fetchPage(url: string): Promise<FetchResult> {
   if (!type.includes("text/html")) return { ok: false, code: "not_html", retryable: false, error: `Not an HTML page (${type || "unknown type"})` };
 
   // Resolve links against where we actually landed: a redirect to "/lettings/" changes what "page-2" means.
-  return { ...parseHtml(await res.text(), res.url || url), via: "http" };
+  return { ...parseHtml(await res.text(), res.url || url), via: "http", finalUrl: res.url || url };
 }
 
 /** fetchPage with one retry, after a pause, for errors worth retrying (timeouts, 429, 5xx). */
 export async function fetchPageWithRetry(url: string, pauseMs = 3000): Promise<FetchResult> {
   const first = await fetchPage(url);
   if (first.ok || !first.retryable) return first;
-  await new Promise((r) => setTimeout(r, pauseMs));
-  return fetchPage(url);
+  // Rate limited: wait longer before the one retry. Slow site: give it more time.
+  await new Promise((r) => setTimeout(r, first.code === "http_429" ? pauseMs * 5 : pauseMs));
+  return fetchPage(url, first.code === "timeout" ? 30000 : 15000);
 }
 
 /** Results that need a click to see more: a "Load more" button, or ASP.NET postback page links (no real href). */
@@ -257,7 +306,8 @@ export function parseHtml(html: string, url: string): { ok: true; title: string;
     })
     .filter((l): l is string => !!l);
 
-  const pager: Pager = root.querySelectorAll("a[href^='javascript:__doPostBack'], a[href*='__doPostBack']").some((a) => /^(next|›|»|>|\d+)$/i.test(a.text.trim()))
+  const pager: Pager = root.querySelectorAll("a[href*='__doPostBack']").some((a) =>
+    /^(next|›|»|>|\d+)$/i.test(a.text.trim()) || /next/i.test(`${a.getAttribute("rel") ?? ""} ${a.getAttribute("id") ?? ""} ${a.getAttribute("class") ?? ""} ${a.getAttribute("aria-label") ?? ""} ${a.getAttribute("title") ?? ""}`))
     ? "postback"
     : root.querySelectorAll("button, a, input[type=button], input[type=submit]").some((b) =>
         /^(load|show|view|see) more( properties| results| listings)?$/i.test((b.text || b.getAttribute("value") || "").trim()))
@@ -313,7 +363,7 @@ export async function fetchPageWithBrowser(url: string): Promise<FetchResult> {
     }
     text += `\n\n## Data the page loaded (JSON from the site's own requests)\n\n${parts.join("\n\n")}`;
   }
-  return { ...parsed, text, links, via: "browser", dataResponses: r.data.length, renderMs: r.ms, extraPages: r.extraHtml?.length ?? 0 };
+  return { ...parsed, text, links, via: "browser", finalUrl: r.finalUrl || url, dataResponses: r.data.length, renderMs: r.ms, extraPages: r.extraHtml?.length ?? 0 };
 }
 
 export type CrawlRenderMode = "auto" | "always" | "never";
@@ -348,7 +398,7 @@ export function needsBrowser(url: string, plain: FetchResult | null, mode: Crawl
   return null;
 }
 
-const KEEP_SHORT = /£|\d|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold)\b|\[Status:/i;
+const KEEP_SHORT = /£|\d|^(let|sold|new|reduced)!?$|\b(let agreed|let stc|agreement signed|under offer|sold|stc|sale agreed|reserved|available|withdrawn|studio|bed|bath|pcm|pw|ppw|pppw|per (person|week|month)|furnished|freehold|leasehold|bed(room)?s?|bath(room)?s?|receptions?)\b|\[Status:/i;
 const BLOCK_TAGS = new Set(["p", "li", "td", "dd", "dt", "blockquote"]);
 
 /** Minimal HTML → markdown: headings, paragraphs and list items; loose text kept as paragraphs. */

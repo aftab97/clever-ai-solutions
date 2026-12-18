@@ -23,8 +23,12 @@ import { mapToChecklist } from "./mapper";
 import { approveDocument } from "./pipeline";
 import {
   type CrawlRenderMode, discoverUrls, fetchPageWithBrowser, fetchPageWithRetry, hasPropertySignals, isJunkPage, isListingDetailPath,
-  isPaginationOf, isSeoAreaPage, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
+  isPaginationOf, isSeoAreaPage, JUNK_TITLE, looksLikeSpam, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
 } from "./web";
+
+/** Per crawl run: how many times the site answered 429 (too many requests). */
+const rateLimited = new Map<string, number>();
+const MAX_RATE_LIMITED = 5;
 
 /** Per crawl run: once a listings page only shows its listings in the browser, render the site's other listing pages directly. */
 const siteNeedsBrowser = new Map<string, boolean>();
@@ -95,13 +99,13 @@ export async function startCrawl(businessId: string, startUrl: string, maxPages 
       return {
         output: {
           pages: result.urls.length, fromSitemap: result.fromSitemap, blockedByRobots: result.blocked, urls: result.urls,
-          startPageVia: result.startPageVia, renderMode: mode,
+          startPageVia: result.startPageVia, renderMode: mode, ...(result.start !== startUrl.replace(/\/$/, "") ? { landedOn: result.start } : {}),
         },
       };
     });
     if (!found) return;
     try {
-      await crawlPages(run.id, businessId, startUrl, found.urls as string[], maxPages, kind === "refresh");
+      await crawlPages(run.id, businessId, String(found.landedOn ?? startUrl), found.urls as string[], maxPages, kind === "refresh");
     } finally {
       siteNeedsBrowser.delete(run.id);
     }
@@ -135,7 +139,8 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
   let seo = 0;
   const enqueue = (url: string, kind = pageKind(url), front = false) => {
     if (seen.has(url) || isJunkPage(url)) return;
-    if (kind === "info" && isSeoAreaPage(url) && ++seo > MAX_SEO_PAGES) return;
+    // Per-area SEO pages and faceted results ("bungalows for sale in Ince") get a few slots, never the whole budget.
+    if (kind !== "detail" && isSeoAreaPage(url) && ++seo > MAX_SEO_PAGES * 2) return;
     seen.add(url);
     if (front) queues[kind].unshift(url);
     else queues[kind].push(url);
@@ -160,19 +165,29 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
       for (const l of pages.reverse()) enqueue(l, "index", true);
       for (const l of listingDetailLinks(page.links, startUrl)) enqueue(l, "detail");
     }
-    await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+    // Be polite; slow right down if the site says we're sending too many requests, and stop if it keeps saying so
+    // (one site was asked ~150 times while refusing).
+    const limited = rateLimited.get(runId) ?? 0;
+    if (limited >= MAX_RATE_LIMITED) {
+      log.warn?.({ event: "crawl_rate_limited", runId, businessId, limited }, "site keeps refusing (429): crawl stopped early");
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 400 + limited * 5000));
     next = null;
     for (const k of ["index", "info", "detail"] as const) {
       if (used[k] < budget[k] && queues[k].length) { next = { url: queues[k].shift()!, kind: k }; break; }
     }
   }
+  rateLimited.delete(runId);
   log.info?.({ event: "crawl_budget", runId, businessId, used, left: { info: queues.info.length, index: queues.index.length, detail: queues.detail.length } }, "crawl finished");
 }
 
 /** Re-crawl the most recent start URL. Existing pages are updated in place, not duplicated. */
 export async function startRefresh(businessId: string): Promise<PipelineRun> {
   const business = await getBusiness(businessId);
-  const url = (await lastCrawlUrl(businessId)) ?? business?.website;
+  // The website itself, not the last crawl's start page: a targeted crawl of one sub-page made later refreshes
+  // start there and miss the results pages.
+  const url = business?.website ?? (await lastCrawlUrl(businessId));
   if (!url) throw new Error("No website or previous crawl to refresh. Start a crawl first.");
   return startCrawl(businessId, url, 25, "refresh");
 }
@@ -203,7 +218,10 @@ async function fetchAndMap(
       }
     }
     if (!page) throw new Error("Nothing fetched");
-    if (!page.ok) throw new PipelineError(page.code, page.error, page.retryable);
+    if (!page.ok) {
+      if (page.code === "http_429") rateLimited.set(runId, (rateLimited.get(runId) ?? 0) + 1);
+      throw new PipelineError(page.code, page.error, page.retryable);
+    }
     links = page.links;
     const how = {
       fetchedWith: page.via,
@@ -212,6 +230,8 @@ async function fetchAndMap(
       ...(renderNote ? { note: renderNote } : {}),
     };
     if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length, ...how } };
+    if (JUNK_TITLE.test(page.title)) return { status: "skipped" as const, output: { reason: "Privacy, cookie, careers or login page", title: page.title, ...how } };
+    if (looksLikeSpam(page.text)) return { status: "skipped" as const, output: { reason: "Looks like spam injected into the site (it may be hacked): not saved", title: page.title, ...how } };
     if (NOT_FOUND_TITLE.test(page.title)) return { status: "skipped" as const, output: { reason: "The site shows a 'page not found' page here", title: page.title, ...how } };
 
     const existing = await getDocumentBySourceUrl(businessId, url);

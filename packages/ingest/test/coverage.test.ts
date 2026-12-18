@@ -99,3 +99,60 @@ assert.equal(sameListing({ address: "Salford Quays" }, { address: "Salford Quays
 // Two barns at one postcode: not merged.
 assert.equal(sameListing({ address: "The Shippon, Moss Lane, BL9 6AA", bedrooms: 3 }, { address: "The Old Barn, Moss Lane, BL9 6AA", bedrooms: 3 }), false);
 console.log("✓ the same property from a results card and its own page is one record; neighbours aren't merged");
+
+// Hotfix: relative sitemap URLs, discovery balance, street-only duplicates.
+{
+  const { sitemapUrls, discoverUrls } = await import("../src/web");
+  const realFetch = globalThis.fetch;
+  const props = Array.from({ length: 300 }, (_, i) => `<url><loc>/property/${i}-street-salford/${28349000 + i}/</loc></url>`).join("");
+  globalThis.fetch = (async (input: string | URL) => {
+    const u = String(input);
+    const body = u.endsWith("/sitemap.xml") ? `<urlset>${props}<url><loc>https://x.co.uk/about-us</loc></url><url><loc>https://x.co.uk/to-let</loc></url><url><loc>::bad::</loc></url></urlset>`
+      : u.endsWith("robots.txt") ? "" : `<html><head><title>Home</title></head><body><main><p>${"Independent letting agent in Salford with lots of homes. ".repeat(5)}</p><a href="/contact">Contact</a><a href="/fees">Fees</a></main></body></html>`;
+    return new Response(body, { status: 200, headers: { "content-type": u.endsWith(".xml") ? "application/xml" : "text/html" } });
+  }) as typeof fetch;
+  try {
+    const sm = await sitemapUrls("https://x.co.uk");
+    assert.ok(sm.includes("https://x.co.uk/property/0-street-salford/28349000"), "relative sitemap URL resolved");
+    const d = await discoverUrls("https://x.co.uk", 25, "never");
+    assert.ok(d.urls.includes("https://x.co.uk/about-us") && d.urls.includes("https://x.co.uk/to-let") && d.urls.includes("https://x.co.uk/fees"));
+    assert.ok(d.urls.filter((u) => u.includes("/property/")).length <= 40);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  console.log("✓ relative sitemap URLs resolve; property pages can't push results and info pages out of discovery");
+}
+assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale, M33 7AA", bedrooms: 3, price: 350000, listing_type: "sale" }), true);
+assert.equal(sameListing({ address: "Dane Road", bedrooms: 3, price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", bedrooms: 2, price: 350000, listing_type: "sale" }), false);
+assert.equal(sameListing({ address: "Dane Road", price: 350000, listing_type: "sale" }, { address: "Dane Road, Sale", price: 350000, listing_type: "sale" }), false);
+console.log("✓ street-only addresses merge only when price and bedrooms both match");
+
+{
+  const { looksLikeSpam, JUNK_TITLE } = await import("../src/web");
+  assert.equal(looksLikeSpam("Situs slot gacor maxwin terpercaya, slot online gacor hari ini"), true);
+  assert.equal(looksLikeSpam("Independent letting agent in Oldham with a casino nearby"), false);
+  assert.equal(JUNK_TITLE.test("Privacy Policy – Searz"), true);
+  assert.equal(JUNK_TITLE.test("Landlord fees and charges"), false);
+  assert.equal(isJunkPage("https://x.co.uk/?taxonomy=property-type&term=flat"), true);
+  const iconPager = parseHtml(`<html><body><main><p>£950 pcm 2 bed flat in Royton, available now with parking and garden.</p><a id="ctl00_pager_next" href="javascript:__doPostBack('ctl00$pager$next','')"><i class="fa fa-chevron-right"></i></a></main></body></html>`, "https://x.co.uk/properties.aspx");
+  assert.equal(iconPager.pager, "postback");
+  console.log("✓ spam pages, junk titles and WordPress query pages skipped; icon-only postback Next recognised");
+}
+
+assert.equal(isPaginationOf("https://x.co.uk/search/2.html", "https://x.co.uk/search.html"), true);
+assert.equal(isPaginationOf("https://x.co.uk/search/3.html", "https://x.co.uk/search/2.html"), true);
+assert.equal(isPaginationOf("https://x.co.uk/property/12345", "https://x.co.uk/property/12344"), false);
+assert.match(parseHtml(`<html><body><main><div class="card"><span>Let</span><p>Flat 3, 12 Wilmslow Road, Withington, with a garden</p></div></main></body></html>`, "https://x.co.uk/to-let").text, /^Let$/m);
+assert.equal(cleanListings([{ listing_type: "rent", address: "Address not stated", bedrooms: 2, rent_amount: 900, rent_period: "month", rent_per_person: false }]).kept.length, 0);
+assert.equal(isJunkPage("https://x.co.uk/author/admin/"), true);
+console.log("✓ /search/2.html pagination, bare 'Let' badges, placeholder addresses, author pages");
+
+assert.equal(isPaginationOf("https://x.co.uk/properties/?paged=3", "https://x.co.uk/properties/?paged=2"), true);
+assert.equal(pageKind("https://x.co.uk/property-for-sale/3-bed-semi-hindley"), "detail");
+assert.equal(isSeoAreaPage("https://x.co.uk/properties/bungalow-for-sale/in-ince"), true);
+console.log("✓ ?paged= pagination, /property-for-sale/<slug> pages, faceted area pages capped");
+
+assert.equal(isPaginationOf("https://x.co.uk/page/2", "https://x.co.uk"), false);
+assert.equal(isPaginationOf("https://x.co.uk/blog/page/3", "https://x.co.uk/blog/page/2"), false);
+assert.match(parseHtml(`<html><body><main><div><span>Bedrooms</span><span>4</span></div><p>Detached family home on Station Road, Cheadle Hulme with garden</p></main></body></html>`, "https://x.co.uk/property/1").text, /Bedrooms/);
+console.log("✓ blog /page/N archives aren't results pagination; 'Bedrooms' labels kept");

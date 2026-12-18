@@ -40,7 +40,9 @@ export function sameListing(a: Record<string, unknown>, b: Record<string, unknow
   if (priceA !== null && priceB !== null && Math.abs(priceA - priceB) > Math.max(priceA, priceB) * 0.02) return false;
   const wa = addressWords(a.address), wb = addressWords(b.address);
   const [short, long] = wa.length <= wb.length ? [wa, wb] : [wb, wa];
-  if (short.length < 2 || (short.length < 3 && !short.some((w) => /\d/.test(w)))) return false; // "Salford Quays" alone says nothing
+  if (short.length < 2) return false;
+  // A street name alone ("Dane Road") only identifies a home when the price and bedrooms match too.
+  if (short.length < 3 && !short.some((w) => /\d/.test(w)) && !(priceA !== null && priceB !== null && bedsA !== null && bedsB !== null)) return false;
   return short.every((w, i) => long[i] === w);
 }
 
