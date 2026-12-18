@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import type { Business, ChecklistStatus, ExtractedRecord, VerticalDefinition } from "@cas/shared/browser";
 import { Alert, Badge, TabBar, TableSkeleton } from "../../components/ui";
@@ -13,6 +14,9 @@ import { OverviewTab } from "./OverviewTab";
 import { PipelineTab } from "./PipelineTab";
 import { ReviewTab } from "./ReviewTab";
 import { TestAgentTab } from "./TestAgentTab";
+
+// Carries the chart library, so it loads only when the tab is opened.
+const SpendTab = lazy(() => import("./SpendTab").then((m) => ({ default: m.SpendTab })));
 
 export function BusinessPage() {
   const { id = "", tab = "overview" } = useParams();
@@ -50,6 +54,7 @@ export function BusinessPage() {
     ...(vertical?.sections.includes("viewings") ? [{ id: "viewings", label: "Viewings" }] : []),
     ...(vertical?.sections.includes("maintenance") ? [{ id: "maintenance", label: "Repairs" }] : []),
     { id: "activity", label: "Calls & leads" },
+    { id: "spend", label: "Spend" },
     { id: "test", label: "Test agent" },
   ];
 
@@ -68,6 +73,7 @@ export function BusinessPage() {
         {tab === "viewings" && <ViewingsTab business={b} />}
         {tab === "maintenance" && <MaintenanceTab business={b} />}
         {tab === "activity" && <ActivityTab business={b} vertical={vertical} />}
+        {tab === "spend" && <Suspense fallback={<TableSkeleton />}><SpendTab business={b} /></Suspense>}
         {tab === "test" && <TestAgentTab business={b} vertical={vertical} />}
       </div>
     </div>
