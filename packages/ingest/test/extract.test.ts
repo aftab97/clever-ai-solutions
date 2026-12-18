@@ -16,9 +16,9 @@ const modelOutput = {
   profile: { description: null, address: "12 Mare Street, London E8 4RP", phone: "020 7946 0000", email: null, areas: ["Hackney"],
     opening_hours: { mon: { open: "09:00", close: "18:00" }, tue: null, wed: null, thu: null, fri: null, sat: null, sun: null } },
   listings: [
-    { listing_type: "rent", price: null, price_qualifier: null, tenure: null, ref: null, address: "Amhurst Road, Hackney E8", area: "Hackney", postcode: "E8", bedrooms: 2, rent_pcm: 2300, furnished: "unfurnished",
+    { listing_type: "rent", price: null, price_qualifier: null, tenure: null, ref: null, address: "Amhurst Road, Hackney E8", area: "Hackney", postcode: "E8", bedrooms: 2, rent_amount: 2300, rent_period: "month", rent_per_person: false, furnished: "unfurnished",
       available_from: "2027-01-10", pets_policy: null, council_tax_band: null, epc: null, features: null, status: "available" },
-    { listing_type: "rent", price: null, price_qualifier: null, tenure: null, ref: null, address: "Kingsland Road E2", area: "Dalston", postcode: "E2", bedrooms: 0, rent_pcm: 1450, furnished: "furnished",
+    { listing_type: "rent", price: null, price_qualifier: null, tenure: null, ref: null, address: "Kingsland Road E2", area: "Dalston", postcode: "E2", bedrooms: 0, rent_amount: 1450, rent_period: "month", rent_per_person: false, furnished: "furnished",
       available_from: null, pets_policy: null, council_tax_band: null, epc: null, features: null, status: "let_agreed" },
   ],
 };

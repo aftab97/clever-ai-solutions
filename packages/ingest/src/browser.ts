@@ -5,7 +5,7 @@
 //   - local dev / tests: with no RENDERER_URL, renderPage() runs Chromium in-process.
 
 export type RenderedPage =
-  | { ok: true; html: string; finalUrl: string; data: { url: string; json: unknown }[]; ms: number; note?: string }
+  | { ok: true; html: string; finalUrl: string; data: { url: string; json: unknown }[]; ms: number; note?: string; extraHtml?: string[] }
   | { ok: false; error: string; code: string; retryable: boolean };
 
 const USER_AGENT = "Mozilla/5.0 (compatible; CleverAIBot/0.1; +knowledge-base import for a client of Clever AI Solutions) Chrome/131";
@@ -63,6 +63,11 @@ export async function renderWithBrowser(url: string, timeoutMs = 30_000): Promis
 
 const looksLikeData = (text: string) => /(price|rent|pcm|bed(room)?s?|propert|listing|address|postcode|available)/i.test(text);
 
+const LOAD_MORE = /^\s*(load|show|view|see) more( properties| results| listings| homes)?\s*$/i;
+const MAX_LOAD_MORE = 15;
+const MAX_POSTBACK_PAGES = 12;
+const RESULTS_BUDGET_MS = 55_000; // the whole render must finish inside the API's 75s renderer timeout
+
 /** Open the page in Chromium, wait for its data to load, return the rendered HTML and any JSON it fetched. */
 async function renderOnce(url: string, timeoutMs: number, http1: boolean): Promise<RenderedPage> {
   if (!isPublicHttpUrl(url)) return { ok: false, code: "blocked_url", retryable: false, error: "Not a public web address" };
@@ -106,7 +111,28 @@ async function renderOnce(url: string, timeoutMs: number, http1: boolean): Promi
     await page.waitForLoadState("networkidle", { timeout: 12_000 }).catch(() => {});
     await page.evaluate("window.scrollTo(0, document.body.scrollHeight)").catch(() => {});
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
-    return { ok: true, html: await page.content(), finalUrl: page.url(), data, ms: Date.now() - t0 };
+    // Results behind a "Load more" button: click it until it goes away (the page grows in place).
+    for (let i = 0; i < MAX_LOAD_MORE && Date.now() - t0 < RESULTS_BUDGET_MS; i++) {
+      const more = page.locator("button, a, input[type=button], input[type=submit]").filter({ hasText: LOAD_MORE }).first();
+      if (!(await more.isVisible().catch(() => false))) break;
+      await more.click({ timeout: 5_000 }).catch(() => {});
+      await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+    }
+    const html = await page.content();
+    // Results split over ASP.NET postback pages ("Next" runs __doPostBack, there is no URL to queue):
+    // click through and keep each page's HTML.
+    const extraHtml: string[] = [];
+    for (let i = 0; i < MAX_POSTBACK_PAGES && Date.now() - t0 < RESULTS_BUDGET_MS; i++) {
+      const next = page.locator("a[href*='__doPostBack']").filter({ hasText: /^\s*(next|›|»|>)\s*$/i }).first();
+      if (!(await next.isVisible().catch(() => false))) break;
+      const before = await page.content();
+      await Promise.all([page.waitForLoadState("domcontentloaded", { timeout: 15_000 }).catch(() => {}), next.click({ timeout: 5_000 })]).catch(() => {});
+      await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => {});
+      const after = await page.content();
+      if (after === before || extraHtml.includes(after)) break;
+      extraHtml.push(after);
+    }
+    return { ok: true, html, finalUrl: page.url(), data, ms: Date.now() - t0, ...(extraHtml.length ? { extraHtml } : {}) };
   } catch (err) {
     const msg = (err as Error).message.split("\n")[0] ?? "unknown error";
     const timedOut = /timeout/i.test(msg);

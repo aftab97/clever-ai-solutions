@@ -41,6 +41,26 @@ Built-in protection:
 Retry a single step, or *Retry all failed* on a run. Retrying `fetch` re-fetches and re-runs that page's
 `extract` and `map`.
 
+## Crawl budgets and coverage (since 18 Dec 2026)
+
+Learnt from cross-checking 28 Manchester agencies against their live sites, where the crawler found about 20% of listings.
+
+- **Three budgets per crawl:** info pages (default 25, only pages that load count), listing results pages (20,
+  including page 2, 3… of the same search), property pages (30). Dead sitemap links and junk pages don't use a slot.
+- **Never crawled:** privacy, cookie, careers, login, translated copies (/fr/, /zh/…), a property's photo/floorplan/map
+  sub-pages. Per-postcode SEO landing pages ("/estate-agents-in-bl9") are capped at 3.
+- **Pagination:** ?page=2, /page/2, &pg=, &start= links on results pages are followed. "Load more" buttons and ASP.NET
+  postback pagers send the page to the browser, which clicks through (up to 15 clicks / 12 pages, 55s).
+- **Sitemap indexes** (sitemap_index.xml, WordPress/Yoast) are followed into their child sitemaps.
+- **Page cleaning keeps** short text with prices, bedrooms and statuses ("£1,250 pcm", "Let Agreed"); status badges drawn
+  with a CSS class or image alt become "[Status: …]"; Cloudflare-protected emails are decoded; links resolve against
+  the final URL after redirects and `<base href>`.
+- **Extraction:** long results pages are read in windows of 30k characters (up to 10 calls). Rent is computed in code from
+  the figure, its period and whether it's per person (student "£125 pppw" × bedrooms × 52/12), with the quote kept in
+  features. Unknown bedrooms are null, not 0, so they show in review instead of becoming studios.
+- **Review queue:** a listing seen on a results card and on its own page merges into one record (same ref, or one address
+  is a word-prefix of the other with matching beds and price); a let agreed / sold STC status wins over "available".
+
 ## Refresh
 
 *Refresh* re-crawls the last crawled URL. Unchanged pages skip extraction (no LLM cost); changed pages are

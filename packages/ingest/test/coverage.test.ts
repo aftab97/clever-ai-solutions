@@ -1,0 +1,101 @@
+// Crawler coverage fixes, from cross-checking 28 Manchester agencies against their live sites (18 Dec 2026).
+import assert from "node:assert/strict";
+import { addressWords, sameListing } from "@cas/db";
+import { cleanListings, extractionWindows, monthlyRent } from "../src/extract";
+import { pageKind } from "../src/runner";
+import { decodeCfEmail, isJunkPage, isPaginationOf, isSeoAreaPage, needsBrowser, parseHtml } from "../src/web";
+
+// Prices, beds and status badges are short loose text; they used to be thrown away (< 30 chars).
+const card = `<html><head><title>To let</title></head><body><main>
+<div class="card"><div class="addr"><span>14 High Street, Prestwich</span></div><div><span>£1,250 pcm</span></div><span>3 bed</span>
+<div class="ribbon let-agreed"></div></div>
+<div class="card"><img src="x.png" alt="Sold STC"><span>Flat 2, Mill House</span><span>£185,000</span></div>
+<div class="card"><img src="y.png" alt="Flats to let in Manchester city centre"></div>
+<div><span>Menu</span><span>Home</span></div></main></body></html>`;
+const parsed = parseHtml(card, "https://x.co.uk/to-let");
+assert.match(parsed.text, /£1,250 pcm/);
+assert.match(parsed.text, /3 bed/);
+assert.match(parsed.text, /\[Status: let agreed\]/i);
+assert.match(parsed.text, /\[Status: Sold STC\]/);
+assert.doesNotMatch(parsed.text, /\[Status: Flats to let/); // ordinary alt text is not a status
+assert.doesNotMatch(parsed.text, /\bMenu\b|\bHome\b/);   // short chrome still dropped
+console.log("✓ prices, bedrooms and status badges (class or image) survive page cleaning");
+
+// Cloudflare email protection: "info@agency.co.uk" with key 0x42.
+const hex = "42" + [..."info@agency.co.uk"].map((c) => (c.charCodeAt(0) ^ 0x42).toString(16).padStart(2, "0")).join("");
+assert.equal(decodeCfEmail(hex), "info@agency.co.uk");
+const cf = parseHtml(`<html><body><main><p>Email us at <a href="/cdn-cgi/l/email-protection#${hex}"><span class="__cf_email__" data-cfemail="${hex}">[email&#160;protected]</span></a> any time you like.</p></main></body></html>`, "https://x.co.uk/contact");
+assert.match(cf.text, /info@agency\.co\.uk/);
+assert.doesNotMatch(cf.text, /email.protected/);
+console.log("✓ Cloudflare-protected emails are decoded");
+
+// <base href> and redirects decide where relative links go.
+const based = parseHtml(`<html><head><base href="https://x.co.uk/lettings/"></head><body><a href="flat-2">x</a><a href="javascript:void(0)">y</a></body></html>`, "https://x.co.uk/lettings/index.php");
+assert.deepEqual(based.links, ["https://x.co.uk/lettings/flat-2"]);
+console.log("✓ relative links honour <base href>; javascript: links ignored");
+
+// Pagers that only a browser can follow.
+const postback = parseHtml(`<html><body><main>${"<p>£950 pcm 2 bed flat in Salford Quays with balcony and parking, available now</p>".repeat(4)}<a href="javascript:__doPostBack('ctl00$pager','Next')">Next</a></main></body></html>`, "https://x.co.uk/properties.aspx");
+assert.equal(postback.pager, "postback");
+assert.match(needsBrowser("https://x.co.uk/properties.aspx", { ...postback, via: "http" }, "auto", false) ?? "", /postback/);
+const loadMore = parseHtml(`<html><body><main><p>£950 pcm 2 bed flat in Salford Quays with balcony</p><button>Load more</button></main></body></html>`, "https://x.co.uk/to-rent");
+assert.equal(loadMore.pager, "load_more");
+console.log("✓ Load more buttons and ASP.NET postback pagers send the page to the browser");
+
+// Pagination of the same results.
+assert.equal(isPaginationOf("https://x.co.uk/to-let?page=2", "https://x.co.uk/to-let"), true);
+assert.equal(isPaginationOf("https://x.co.uk/to-let?type=rent&page=3", "https://x.co.uk/to-let?type=rent&page=2"), true);
+assert.equal(isPaginationOf("https://x.co.uk/properties/page/2", "https://x.co.uk/properties"), true);
+assert.equal(isPaginationOf("https://x.co.uk/to-let?bedrooms=3", "https://x.co.uk/to-let"), false);
+assert.equal(isPaginationOf("https://x.co.uk/for-sale?page=2", "https://x.co.uk/to-let"), false);
+console.log("✓ page 2, 3… of a results page are recognised");
+
+// Junk and SEO pages.
+for (const u of ["https://x.co.uk/privacy-policy", "https://x.co.uk/cookies", "https://x.co.uk/fr/about", "https://x.co.uk/property/12-high-st/photos", "https://x.co.uk/careers"]) assert.equal(isJunkPage(u), true, u);
+for (const u of ["https://x.co.uk/about-us", "https://x.co.uk/tenant-fees", "https://x.co.uk/property/12-high-st", "https://x.co.uk/frequently-asked-questions"]) assert.equal(isJunkPage(u), false, u);
+assert.equal(isSeoAreaPage("https://x.co.uk/estate-agents-in-whitefield"), true);
+assert.equal(isSeoAreaPage("https://x.co.uk/lettings-bl9"), true);
+assert.equal(isSeoAreaPage("https://x.co.uk/landlord-services"), false);
+console.log("✓ privacy/cookie/careers/translations/photo pages skipped; postcode SEO pages capped");
+
+assert.equal(pageKind("https://x.co.uk/property/12-high-street"), "detail");
+assert.equal(pageKind("https://x.co.uk/to-let?page=2"), "index");
+assert.equal(pageKind("https://x.co.uk/tenant-fees"), "info");
+console.log("✓ pages sorted into info / results / property budgets");
+
+// Rent computed in code, including student houses quoted per person per week.
+assert.deepEqual(monthlyRent({ rent_amount: 1250, rent_period: "month", rent_per_person: false, bedrooms: 2 }), { rent_pcm: 1250, note: null });
+assert.equal(monthlyRent({ rent_amount: 300, rent_period: "week", rent_per_person: false, bedrooms: 1 }).rent_pcm, 1300);
+const student = monthlyRent({ rent_amount: 125, rent_period: "week", rent_per_person: true, bedrooms: 5 });
+assert.equal(student.rent_pcm, 2708);
+assert.match(student.note!, /£125 per person per week/);
+const { kept, dropped } = cleanListings([
+  { listing_type: "rent", address: "12 Mauldeth Rd", area: "Fallowfield", bedrooms: 5, rent_amount: 125, rent_period: "week", rent_per_person: true, status: "available" },
+  { listing_type: "rent", address: "3 Ladybarn Ln", area: "Fallowfield", bedrooms: null, rent_amount: 110, rent_period: "week", rent_per_person: true, status: "available" },
+]);
+assert.equal(kept[0]!.rent_pcm, 2708);
+assert.match(String(kept[0]!.features), /per person/);
+assert.equal("rent_amount" in kept[0]!, false);
+assert.match(dropped[0]!.reason, /bedrooms unknown/);
+console.log("✓ per-person weekly rents become whole-house monthly rent; unknown size isn't guessed");
+
+// Long listing pages are read in windows instead of being cut at 30k characters.
+const longPage = Array.from({ length: 12 }, (_, i) => `## Results page ${i + 1}\n\n${"£900 pcm 2 bed flat. ".repeat(250)}`).join("\n\n");
+const windows = extractionWindows(longPage, 30000);
+assert.ok(windows.length >= 2, `windows: ${windows.length}`);
+assert.ok(windows.every((w) => w.length <= 30000));
+assert.equal(extractionWindows("About us. ".repeat(5000), 30000).length, 1); // non-listing pages stay one call
+console.log("✓ long results pages are split into windows");
+
+// Duplicates: results card vs property page.
+assert.deepEqual(addressWords("Flat 2, 14 High St., Prestwich, M25 1AB"), ["flat", "2", "14", "high", "street", "prestwich"]);
+const cardRow = { listing_type: "rent", address: "14 High Street", bedrooms: 3, rent_pcm: 1250, ref: null };
+assert.equal(sameListing(cardRow, { listing_type: "rent", address: "14 High St, Prestwich, M25 1AB", bedrooms: 3, rent_pcm: 1250, ref: "PR123" }), true);
+assert.equal(sameListing(cardRow, { listing_type: "rent", address: "16 High Street", bedrooms: 3, rent_pcm: 1250 }), false);
+assert.equal(sameListing(cardRow, { listing_type: "sale", address: "14 High Street", bedrooms: 3, price: 250000 }), false);
+// Same building, different flats: not merged.
+assert.equal(sameListing({ address: "Clippers Quay, Salford", rent_pcm: 1100, bedrooms: 2 }, { address: "Clippers Quay, Salford", rent_pcm: 1300, bedrooms: 2 }), false);
+assert.equal(sameListing({ address: "Salford Quays" }, { address: "Salford Quays, M50" }), false);
+// Two barns at one postcode: not merged.
+assert.equal(sameListing({ address: "The Shippon, Moss Lane, BL9 6AA", bedrooms: 3 }, { address: "The Old Barn, Moss Lane, BL9 6AA", bedrooms: 3 }), false);
+console.log("✓ the same property from a results card and its own page is one record; neighbours aren't merged");

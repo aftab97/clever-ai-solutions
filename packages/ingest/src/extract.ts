@@ -28,8 +28,10 @@ const listingSchema = z.object({
   address: z.string().describe("Address as shown on the page"),
   area: z.string().describe("Neighbourhood or area name"),
   postcode: z.string().nullable(),
-  bedrooms: z.number().int().describe("0 for a studio"),
-  rent_pcm: z.number().int().nullable().describe("Rentals only: monthly rent in GBP; convert weekly rent with × 52 ÷ 12. null for sales or if no rent is shown"),
+  bedrooms: z.number().int().nullable().describe("Number of bedrooms. 0 only for a studio. null if the page doesn't say: never guess 0"),
+  rent_amount: z.number().nullable().describe("Rentals only: the rent figure exactly as shown, e.g. 1250 for '£1,250 pcm' or 125 for '£125 pppw'. null for sales or if no rent is shown"),
+  rent_period: z.enum(["month", "week"]).nullable().describe("Rentals only: what rent_amount covers: 'month' for pcm/per month, 'week' for pw/per week"),
+  rent_per_person: z.boolean().nullable().describe("Rentals only: true if the rent is quoted per person/per room (pppw, pppm, 'per person', student houses priced per tenant)"),
   price: z.number().int().nullable().describe("Sales only: asking price in GBP. null for rentals or if no price is shown (e.g. 'POA')"),
   price_qualifier: z.string().nullable().describe("Sales only, as written: 'Guide price', 'Offers over', 'Offers in the region of', 'Fixed price'..."),
   tenure: z.string().nullable().describe("Sales only: Freehold, Leasehold, Share of freehold... as stated"),
@@ -41,7 +43,7 @@ const listingSchema = z.object({
   features: z.string().nullable().describe("Key features in one short sentence"),
   status: z
     .enum(["available", "let_agreed", "under_offer", "sold_stc", "withdrawn"])
-    .describe("Rentals: let_agreed if marked let agreed / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn"),
+    .describe("Read the badge or label next to this property, including '[Status: …]' markers. Rentals: let_agreed if marked let agreed / let STC / agreement signed / let. Sales: under_offer if under offer, sold_stc if sold STC / sale agreed / sold. withdrawn if withdrawn. available only if nothing says otherwise"),
 });
 
 export type DroppedListing = { address: string; reason: string };
@@ -50,10 +52,35 @@ export type DroppedListing = { address: string; reason: string };
  * A listing the agent could quote must have an address and a real price: a monthly rent (to let) or an asking price (for sale). Without this, pages that
  * show cards without prices produced "£0 a month" listings, and for-sale prices came through as rent.
  */
+/**
+ * Whole-property monthly rent from what the page shows. Done in code, not by the model: student houses quoted
+ * "£125 pppw" came through as about £540 a month for a 5-bed house (per person, not × 5).
+ */
+export function monthlyRent(r: Record<string, unknown>): { rent_pcm: number | null; note: string | null } {
+  if (typeof r.rent_pcm === "number") return { rent_pcm: r.rent_pcm, note: null }; // older records / tests
+  const amount = typeof r.rent_amount === "number" ? r.rent_amount : null;
+  if (amount === null || amount <= 0) return { rent_pcm: null, note: null };
+  const weekly = r.rent_period === "week";
+  const perPerson = r.rent_per_person === true;
+  const people = typeof r.bedrooms === "number" && r.bedrooms > 0 ? r.bedrooms : null;
+  if (perPerson && !people) return { rent_pcm: null, note: `£${amount} per person per ${weekly ? "week" : "month"} (bedrooms unknown)` };
+  const pcm = Math.round(amount * (weekly ? 52 / 12 : 1) * (perPerson ? people! : 1));
+  const note = perPerson ? `Quoted £${amount} per person per ${weekly ? "week" : "month"}` : weekly ? `Quoted £${amount} per week` : null;
+  return { rent_pcm: pcm, note };
+}
+
 export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<string, unknown>[]; dropped: DroppedListing[] } {
   const kept: Record<string, unknown>[] = [];
   const dropped: DroppedListing[] = [];
-  for (const r of rows) {
+  for (const raw of rows) {
+    const { rent_amount: _a, rent_period: _p, rent_per_person: _pp, ...rest } = raw;
+    const type0 = raw.listing_type === "sale" ? "sale" : "rent";
+    const rentCalc = type0 === "rent" ? monthlyRent(raw) : { rent_pcm: null, note: null };
+    const r: Record<string, unknown> = {
+      ...rest,
+      rent_pcm: rentCalc.rent_pcm,
+      ...(rentCalc.note ? { features: [rentCalc.note, raw.features].filter(Boolean).join(". ") } : {}),
+    };
     const address = String(r.address ?? "").trim();
     const type = r.listing_type === "sale" ? "sale" : "rent";
     const rent = typeof r.rent_pcm === "number" ? r.rent_pcm : null;
@@ -64,7 +91,7 @@ export function cleanListings(rows: Record<string, unknown>[]): { kept: Record<s
           : price < 10000 ? "price too low for a sale (rent marked as a sale?)"
           : null
         : rent === null || rent <= 0
-          ? price !== null && price >= 10000 ? "price looks like a sale price, not monthly rent" : "no rent shown"
+          ? price !== null && price >= 10000 ? "price looks like a sale price, not monthly rent" : rentCalc.note ?? "no rent shown"
           : rent > 25000 ? "price looks like a sale price, not monthly rent"
           : rent < 100 ? "rent too low to be monthly (weekly or per person?)"
           : null;
@@ -112,7 +139,30 @@ export interface ExtractionOutput {
   model: string;
   inputTokens?: number;
   outputTokens?: number;
+  /** Long listing pages are read in several calls. */
+  windows?: number;
 }
+
+/**
+ * Split a long listings page (all results pages, or a page grown by "Load more") into windows the model can read
+ * whole, cutting at results-page or paragraph boundaries. Other pages are read as one window, truncated.
+ */
+export function extractionWindows(text: string, max = MAX_PAGE_CHARS, maxWindows = MAX_WINDOWS): string[] {
+  if (text.length <= max || !/£\s?\d/.test(text)) return [text.slice(0, max)];
+  const windows: string[] = [];
+  let current = "";
+  for (const part of text.split(/\n\n(?=## Results page )|\n\n/)) {
+    if (current && current.length + part.length + 2 > max) {
+      windows.push(current);
+      if (windows.length >= maxWindows) return windows;
+      current = "";
+    }
+    current = current ? `${current}\n\n${part.slice(0, max)}` : part.slice(0, max);
+  }
+  if (current) windows.push(current);
+  return windows.slice(0, maxWindows);
+}
+const MAX_WINDOWS = 10;
 
 export async function extractFromPage(params: {
   vertical: VerticalId;
@@ -129,34 +179,47 @@ export async function extractFromPage(params: {
     : await extractionModel();
   if (!cfg) return null;
   const items = [...CORE_CHECKLIST, ...VERTICALS[params.vertical].checklist, ...params.customItems];
-  const { output: object, usage } = await generateText({
-    model: cfg.languageModel,
-    output: Output.object({ schema: buildExtractionSchema(params.vertical), name: "page_extraction" }),
-    system: [
-      `You extract facts from one web page of "${params.businessName}", a UK ${VERTICALS[params.vertical].label.toLowerCase()}.`,
-      "Only use information stated on the page. Never guess or fill gaps: use null or empty arrays instead.",
-      "Keep wording close to the page. Prices in GBP as integers.",
-      "What we need to know about this business:",
-      checklistGuide(items),
-    ].join("\n"),
-    prompt: `URL: ${params.url}\nTitle: ${params.title}\n\nPage content (markdown):\n${params.text.slice(0, MAX_PAGE_CHARS)}`,
-    providerOptions: cfg.provider === "test" ? undefined : extractionProviderOptions(cfg),
-    maxRetries: 3, // exponential backoff on 429 / 5xx, built into the AI SDK
-    abortSignal: AbortSignal.timeout(90_000),
-  });
-
-  const { page_type, profile, ...rest } = object as Record<string, unknown> & { page_type: string; profile: Record<string, unknown> };
-  const datasets = rest as Record<string, Record<string, unknown>[]>;
+  const system = [
+    `You extract facts from one web page of "${params.businessName}", a UK ${VERTICALS[params.vertical].label.toLowerCase()}.`,
+    "Only use information stated on the page. Never guess or fill gaps: use null or empty arrays instead.",
+    "Keep wording close to the page. Prices in GBP as integers.",
+    "What we need to know about this business:",
+    checklistGuide(items),
+  ].join("\n");
+  const windows = extractionWindows(params.text);
+  let pageType = "other";
+  let profile: Record<string, unknown> = {};
+  const datasets: Record<string, Record<string, unknown>[]> = {};
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const [i, text] of windows.entries()) {
+    const part = windows.length > 1 ? ` (part ${i + 1} of ${windows.length})` : "";
+    const { output: object, usage } = await generateText({
+      model: cfg.languageModel,
+      output: Output.object({ schema: buildExtractionSchema(params.vertical), name: "page_extraction" }),
+      system,
+      prompt: `URL: ${params.url}\nTitle: ${params.title}${part}\n\nPage content (markdown):\n${text}`,
+      providerOptions: cfg.provider === "test" ? undefined : extractionProviderOptions(cfg),
+      maxRetries: 3, // exponential backoff on 429 / 5xx, built into the AI SDK
+      abortSignal: AbortSignal.timeout(90_000),
+    });
+    const { page_type, profile: p, ...rest } = object as Record<string, unknown> & { page_type: string; profile: Record<string, unknown> };
+    if (i === 0) { pageType = page_type; profile = p; }
+    for (const [k, rows] of Object.entries(rest as Record<string, Record<string, unknown>[]>)) datasets[k] = [...(datasets[k] ?? []), ...(rows ?? [])];
+    inputTokens += usage?.inputTokens ?? 0;
+    outputTokens += usage?.outputTokens ?? 0;
+  }
   let dropped: DroppedListing[] = [];
   if (datasets.listings) ({ kept: datasets.listings, dropped } = cleanListings(datasets.listings));
   return {
-    pageType: page_type,
+    pageType,
     profile,
     datasets,
     dropped,
     model: `${cfg.provider}/${cfg.model}`,
-    inputTokens: usage?.inputTokens,
-    outputTokens: usage?.outputTokens,
+    inputTokens,
+    outputTokens,
+    ...(windows.length > 1 ? { windows: windows.length } : {}),
   };
 }
 

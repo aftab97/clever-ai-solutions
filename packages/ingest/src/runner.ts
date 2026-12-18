@@ -21,7 +21,10 @@ import { extractionNotConfiguredReason } from "./llm";
 import { checklistFor, type PipelineRun, type PipelineStep } from "@cas/shared";
 import { mapToChecklist } from "./mapper";
 import { approveDocument } from "./pipeline";
-import { type CrawlRenderMode, discoverUrls, fetchPage, fetchPageWithBrowser, hasPropertySignals, listingDetailLinks, looksLikeListingUrl, needsBrowser, urlPriority } from "./web";
+import {
+  type CrawlRenderMode, discoverUrls, fetchPageWithBrowser, fetchPageWithRetry, hasPropertySignals, isJunkPage, isListingDetailPath,
+  isPaginationOf, isSeoAreaPage, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
+} from "./web";
 
 /** Per crawl run: once a listings page only shows its listings in the browser, render the site's other listing pages directly. */
 const siteNeedsBrowser = new Map<string, boolean>();
@@ -38,6 +41,7 @@ export function setPipelineLogger(l: Logger) {
 }
 
 const MIN_TEXT = 150;
+const NOT_FOUND_TITLE = /(page not found|\b404\b|not found|no longer available|error)/i;
 
 type StepOutput = Record<string, unknown>;
 export type StepResult = { status?: "succeeded" | "skipped"; output: StepOutput };
@@ -54,7 +58,7 @@ export async function runStep(step: PipelineStep, body: () => Promise<StepResult
     const o = output as Record<string, unknown>;
     log.info?.(
       { ...base, status, ms: Date.now() - t0, fetchedWith: o.fetchedWith, browserReason: o.browserReason, dataResponses: o.dataResponses,
-        pages: o.pages, startPageVia: o.startPageVia, pageType: o.pageType, extracted: o.extracted, reason: o.reason, action: o.action, topic: o.topic },
+        pages: o.pages, extraPages: o.extraPages, startPageVia: o.startPageVia, pageType: o.pageType, extracted: o.extracted, reason: o.reason, action: o.action, topic: o.topic },
       `${step.stage} ${status}: ${step.target ?? ""}`,
     );
     return output;
@@ -97,31 +101,72 @@ export async function startCrawl(businessId: string, startUrl: string, maxPages 
     });
     if (!found) return;
     try {
-      // Listing detail pages are often only linked from a listing index, never from the start page or
-      // sitemap. When an index page is fetched, its detail links join the queue (up to EXTRA_DETAIL_PAGES).
-      const queue = [...(found.urls as string[])];
-      const seen = new Set(queue);
-      let extra = 0;
-      while (queue.length) {
-        const url = queue.shift()!;
-        const page = await fetchAndMap(run.id, businessId, url, kind === "refresh");
-        if (page?.links && (page.pageType === "listing_index" || page.pageType === "listing_detail" || looksLikeListingUrl(url))) {
-          for (const link of listingDetailLinks(page.links, startUrl)) {
-            if (extra >= EXTRA_DETAIL_PAGES || seen.has(link)) continue;
-            seen.add(link);
-            // Detail pages go ahead of the remaining info pages.
-            const firstInfo = queue.findIndex((u) => urlPriority(u, startUrl) > 2);
-            queue.splice(firstInfo === -1 ? queue.length : firstInfo, 0, link);
-            extra++;
-          }
-        }
-        await new Promise((r) => setTimeout(r, 400)); // be polite to the site
-      }
+      await crawlPages(run.id, businessId, startUrl, found.urls as string[], maxPages, kind === "refresh");
     } finally {
       siteNeedsBrowser.delete(run.id);
     }
   });
   return run;
+}
+
+// Separate budgets, so property pages can't crowd out the about/fees/FAQ pages the knowledge base needs
+// (on several sites the 25 pages all went on listings and the knowledge base came back empty).
+const MAX_INDEX_PAGES = 20;     // listing results pages, including page 2, 3… of the same search
+const EXTRA_DETAIL_PAGES = 30;  // individual property pages (rentals and sales share this)
+const MAX_SEO_PAGES = 3;        // per-postcode landing pages, only if the budget allows
+type PageKind = "info" | "index" | "detail";
+
+export function pageKind(url: string): PageKind {
+  const u = new URL(url);
+  const path = u.pathname + u.search;
+  if (isListingDetailPath(path)) return "detail";
+  if (looksLikeListingUrl(url)) return "index";
+  return "info";
+}
+
+/**
+ * Crawl order: start page, listing results (following their pagination), info pages, then property pages.
+ * Only pages that load count against a budget: dead sitemap links (404) and junk pages don't use a slot.
+ */
+async function crawlPages(runId: string, businessId: string, startUrl: string, candidates: string[], maxPages: number, isRefresh: boolean) {
+  const start = normaliseUrl(startUrl);
+  const queues: Record<PageKind, string[]> = { info: [], index: [], detail: [] };
+  const seen = new Set<string>();
+  let seo = 0;
+  const enqueue = (url: string, kind = pageKind(url), front = false) => {
+    if (seen.has(url) || isJunkPage(url)) return;
+    if (kind === "info" && isSeoAreaPage(url) && ++seo > MAX_SEO_PAGES) return;
+    seen.add(url);
+    if (front) queues[kind].unshift(url);
+    else queues[kind].push(url);
+  };
+  for (const url of candidates) if (url !== start) enqueue(url);
+  seen.add(start);
+
+  const budget: Record<PageKind, number> = { info: maxPages, index: MAX_INDEX_PAGES, detail: EXTRA_DETAIL_PAGES };
+  const used: Record<PageKind, number> = { info: 0, index: 0, detail: 0 };
+  const maxAttempts = (maxPages + MAX_INDEX_PAGES + EXTRA_DETAIL_PAGES) * 2;
+  let attempts = 0;
+  let next: { url: string; kind: PageKind } | null = { url: start, kind: "info" };
+
+  while (next && attempts++ < maxAttempts) {
+    const { url, kind } = next;
+    const page = await fetchAndMap(runId, businessId, url, isRefresh);
+    if (page?.loaded) used[kind]++;
+    const listingish = page?.pageType === "listing_index" || page?.pageType === "listing_detail" || kind !== "info" || looksLikeListingUrl(url);
+    if (page?.links && listingish) {
+      // Page 2, 3… of these results: straight after the current results page.
+      const pages = page.links.filter((l) => isPaginationOf(l, url));
+      for (const l of pages.reverse()) enqueue(l, "index", true);
+      for (const l of listingDetailLinks(page.links, startUrl)) enqueue(l, "detail");
+    }
+    await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+    next = null;
+    for (const k of ["index", "info", "detail"] as const) {
+      if (used[k] < budget[k] && queues[k].length) { next = { url: queues[k].shift()!, kind: k }; break; }
+    }
+  }
+  log.info?.({ event: "crawl_budget", runId, businessId, used, left: { info: queues.info.length, index: queues.index.length, detail: queues.detail.length } }, "crawl finished");
 }
 
 /** Re-crawl the most recent start URL. Existing pages are updated in place, not duplicated. */
@@ -132,11 +177,9 @@ export async function startRefresh(businessId: string): Promise<PipelineRun> {
   return startCrawl(businessId, url, 25, "refresh");
 }
 
-const EXTRA_DETAIL_PAGES = 30; // rentals and sales share this
-
 async function fetchAndMap(
   runId: string, businessId: string, url: string, isRefresh: boolean, existingFetch?: PipelineStep,
-): Promise<{ links: string[]; pageType?: string } | undefined> {
+): Promise<{ links: string[]; pageType?: string; loaded: boolean } | undefined> {
   const fetchStep = existingFetch ?? (await addStep(runId, businessId, "fetch", url));
   let links: string[] = [];
   const fetched = await runStep(fetchStep, async (): Promise<StepResult> => {
@@ -144,7 +187,7 @@ async function fetchAndMap(
     const known = siteNeedsBrowser.get(runId) ?? false;
     // Plain download first, unless we already know this page needs the browser.
     const direct = needsBrowser(url, null, mode, known);
-    const plain = direct ? null : await fetchPage(url);
+    const plain = direct ? null : await fetchPageWithRetry(url);
     const reason = direct ?? needsBrowser(url, plain, mode, known);
     let page = plain;
     let renderNote: string | undefined;
@@ -165,10 +208,11 @@ async function fetchAndMap(
     const how = {
       fetchedWith: page.via,
       ...(reason ? { browserReason: reason } : {}),
-      ...(page.via === "browser" ? { dataResponses: page.dataResponses ?? 0, renderMs: page.renderMs } : {}),
+      ...(page.via === "browser" ? { dataResponses: page.dataResponses ?? 0, renderMs: page.renderMs, extraPages: page.extraPages ?? 0 } : {}),
       ...(renderNote ? { note: renderNote } : {}),
     };
     if (page.text.length < MIN_TEXT) return { status: "skipped" as const, output: { reason: "Too little text on the page", chars: page.text.length, ...how } };
+    if (NOT_FOUND_TITLE.test(page.title)) return { status: "skipped" as const, output: { reason: "The site shows a 'page not found' page here", title: page.title, ...how } };
 
     const existing = await getDocumentBySourceUrl(businessId, url);
     if (existing) {
@@ -188,13 +232,14 @@ async function fetchAndMap(
     const doc = await createDocument({ businessId, title: page.title, content: page.text, source: "crawl", sourceUrl: url, status: "draft" });
     return { output: { documentId: doc.id, action: isRefresh ? "new page: saved as draft" : "saved as draft", title: doc.title, chars: page.text.length, ...how } };
   });
-  if (!fetched?.documentId) return { links };
+  const loaded = !!fetched && !String(fetched.reason ?? "").includes("page not found");
+  if (!fetched?.documentId) return { links, loaded };
   const documentId = String(fetched.documentId);
   const extracted = await extractDocument(runId, businessId, url, documentId, fetched.action === "unchanged");
   const pageType = typeof extracted?.pageType === "string" ? extracted.pageType : undefined;
-  if (extracted?.droppedFromKnowledgeBase) return { links, pageType };
+  if (extracted?.droppedFromKnowledgeBase) return { links, pageType, loaded };
   await mapDocument(runId, businessId, url, documentId);
-  return { links, pageType };
+  return { links, pageType, loaded };
 }
 
 const LISTING_PAGES = new Set(["listing_detail", "listing_index"]);
@@ -241,6 +286,7 @@ async function extractDocument(
       output: {
         pageType: result.pageType, extracted: counts, model: result.model,
         ...(result.dropped?.length ? { droppedListings: result.dropped } : {}),
+        ...(result.windows ? { windows: result.windows } : {}),
         tokens: { input: result.inputTokens ?? null, output: result.outputTokens ?? null },
         droppedFromKnowledgeBase,
         ...(droppedFromKnowledgeBase ? { note: "Listing page: data goes to the review queue, not the knowledge base" } : {}),
