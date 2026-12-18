@@ -19,10 +19,11 @@ export const config = {
   publicBaseUrl: process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || null,
   vapiWebhookToken: secret("VAPI_WEBHOOK_TOKEN", 32),
   adminToken: secret("ADMIN_TOKEN", 32),
+  // SHA-256 (hex) of the agent token Claude uses for /api/admin and /api/ops. Blank = agent token disabled.
+  agentTokenSha256: (process.env.AGENT_TOKEN_SHA256 ?? "").trim().toLowerCase(),
   // /api/ops diagnostics without a token (redacted output). Off unless explicitly "true".
   opsPublic: process.env.OPS_PUBLIC === "true",
-  // TEMPORARY (17 Dec 2026, Aftab's call): the whole admin API works without a token, including buying
-  // numbers and deleting data. Turn off with Terraform var admin_public = false.
+  // Admin API without a token. Locked since 18 Dec 2026 (Terraform var admin_public = false).
   adminPublic: process.env.ADMIN_PUBLIC === "true",
   // Mask personal data in /api/ops output. Secrets are masked either way. Default on; set OPS_REDACT=false for raw.
   opsRedact: process.env.OPS_REDACT !== "false",

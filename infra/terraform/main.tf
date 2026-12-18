@@ -215,6 +215,10 @@ resource "google_cloud_run_v2_service" "api" {
         value = tostring(var.admin_public)
       }
       env {
+        name  = "AGENT_TOKEN_SHA256"
+        value = var.agent_token_sha256
+      }
+      env {
         name  = "OPS_REDACT"
         value = tostring(var.ops_redact)
       }

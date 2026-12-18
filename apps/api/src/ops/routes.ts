@@ -1,6 +1,7 @@
 // /api/ops: read-only diagnostics across the whole call path (Cloud Run logs, Vapi, Twilio, DB).
 // Public when OPS_PUBLIC=true (so Claude can read it from the chat), otherwise Bearer ADMIN_TOKEN.
 // Output is redacted (see redact.ts): no transcripts, no caller numbers, no secrets.
+import { bearerAllowed } from "../auth.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
 import { cloudRunLogs, listings, pipelineRuns, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";
@@ -31,7 +32,7 @@ export async function opsRoutes(app: FastifyInstance) {
     if (limited(req.ip)) return reply.code(429).send({ error: "too many requests, try again in a minute" });
     if (config.opsPublic) return;
     if (!config.adminToken && !config.isProduction) return;
-    if (req.headers.authorization !== `Bearer ${config.adminToken}`) return reply.code(401).send({ error: "unauthorised" });
+    if (!bearerAllowed(req.headers.authorization)) return reply.code(401).send({ error: "unauthorised" });
   });
 
   app.get("/", async () => ({

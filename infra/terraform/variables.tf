@@ -59,9 +59,9 @@ variable "optional_secrets" {
 }
 
 variable "ops_public" {
-  description = "Serve /api/ops diagnostics without a token. Turn off (false) once real callers use the service."
+  description = "Serve /api/ops diagnostics without a token. Locked (false) since 18 Dec 2026."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "ops_redact" {
@@ -107,7 +107,13 @@ variable "extraction" {
 }
 
 variable "admin_public" {
-  description = "TEMPORARY: the whole admin API works without a token (including buying numbers and deleting data). Set false to lock it again."
+  description = "Serve the admin API without a token. Locked (false) since 18 Dec 2026; only set true temporarily and on purpose."
   type        = bool
-  default     = true
+  default     = false
+}
+
+variable "agent_token_sha256" {
+  description = "SHA-256 (hex) of the agent token Claude uses for /api/admin and /api/ops. The token itself is kept only in Claude's workspace. Blank disables it; change it to rotate."
+  type        = string
+  default     = "ab753a6aa8485eff11f0b26b28d7bcabd6f42a8e3f8a1f3e3c299a079ced8b28"
 }

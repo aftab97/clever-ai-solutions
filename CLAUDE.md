@@ -30,7 +30,7 @@ pnpm monorepo (pnpm@10), TypeScript, Node 24.
   - `src/telephony/provision.ts`: Twilio sync → Vapi register → assign, as pipeline steps; buy UK number (needs Bundle/Address SIDs; costs money, requires explicit confirm).
   - `src/notifier.ts`: console or Twilio SMS/voice alerts and emails; every attempt recorded; returns true only when really sent (the agent never promises a text/email that didn't go). Texts only from numbers with SMS capability (020 numbers have none); voice alerts fall back to the business's own number.
   - `src/email.ts` + `email-templates.ts`: keyless Gmail via Workspace domain-wide delegation (docs/email.md); viewing confirmations for demo businesses, marked DEMO ONLY.
-  - `src/ops/`: `/api/ops/*` read-only diagnostics (Cloud Run logs, Vapi calls, Twilio alerts, DB status). Public + raw for now (`ops_public`/`ops_redact` in Terraform); secrets always masked.
+  - `src/ops/`: `/api/ops/*` read-only diagnostics (Cloud Run logs, Vapi calls, Twilio alerts, DB status). Token-protected (`ops_public=false`); secrets always masked.
 - `apps/admin`: React 19 + Vite + Tailwind + TanStack Query. Businesses, per-business tabs (Overview, Checklist, Pipeline, Review, Knowledge, Listings/Viewings/Maintenance, Activity, Test agent), Numbers, Settings (model pickers).
 - `packages/db`: postgres.js, `migrations/*.sql` (applied in order; pgvector hnsw cosine), seed (fictional "Hartwell & Co Lettings", slug `hartwell-demo`, public demo number).
 - `packages/ingest`: crawl (sitemap + links, robots), fetch (plain download; headless-browser fallback via the private `cas-browser` Cloud Run service when listings/text are missing: `browser.ts`, `needsBrowser()` in `web.ts`), LLM extract (zod schemas, `generateText` + `Output.object`), checklist mapping, chunk + embed, review/apply, runner with retries; `errors.ts` classifies failures.
@@ -72,6 +72,11 @@ After deploy: Vapi server URL `<service_url>/vapi/webhook` with `Authorization: 
 Buy/import Twilio UK numbers, then Numbers → Sync in the admin UI.
 
 ## Debugging (run these yourself; Aftab's gcloud/gh are signed in)
+
+Admin (`/api/admin/*`) and ops (`/api/ops/*`) need a Bearer token (locked 18 Dec 2026). Aftab uses ADMIN_TOKEN (admin UI sign-in).
+Claude uses its own agent token, kept only at `/home/claude/.cas-agent-token` in the Claude workspace (never print it or commit it);
+the server only knows its SHA-256 (Terraform `agent_token_sha256`; blank it to revoke, change it to rotate). Use:
+`curl -s -H "authorization: Bearer $(cat /home/claude/.cas-agent-token)" <service_url>/api/ops/all?minutes=30`
 
 Quickest: `curl -s <service_url>/api/ops/all?minutes=30` (logs + Vapi + Twilio + DB in one go; see docs/deployment.md).
 App log events to filter on: `call_start`, `tool`, `call_end`, `call_summary`, `http`, `http_error`.
