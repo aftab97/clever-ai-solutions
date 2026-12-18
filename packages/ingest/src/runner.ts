@@ -139,7 +139,8 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
   let seo = 0;
   const enqueue = (url: string, kind = pageKind(url), front = false) => {
     if (seen.has(url) || isJunkPage(url)) return;
-    if (kind === "info" && isSeoAreaPage(url) && ++seo > MAX_SEO_PAGES) return;
+    // Per-area SEO pages and faceted results ("bungalows for sale in Ince") get a few slots, never the whole budget.
+    if (kind !== "detail" && isSeoAreaPage(url) && ++seo > MAX_SEO_PAGES * 2) return;
     seen.add(url);
     if (front) queues[kind].unshift(url);
     else queues[kind].push(url);

@@ -146,3 +146,8 @@ assert.match(parseHtml(`<html><body><main><div class="card"><span>Let</span><p>F
 assert.equal(cleanListings([{ listing_type: "rent", address: "Address not stated", bedrooms: 2, rent_amount: 900, rent_period: "month", rent_per_person: false }]).kept.length, 0);
 assert.equal(isJunkPage("https://x.co.uk/author/admin/"), true);
 console.log("✓ /search/2.html pagination, bare 'Let' badges, placeholder addresses, author pages");
+
+assert.equal(isPaginationOf("https://x.co.uk/properties/?paged=3", "https://x.co.uk/properties/?paged=2"), true);
+assert.equal(pageKind("https://x.co.uk/property-for-sale/3-bed-semi-hindley"), "detail");
+assert.equal(isSeoAreaPage("https://x.co.uk/properties/bungalow-for-sale/in-ince"), true);
+console.log("✓ ?paged= pagination, /property-for-sale/<slug> pages, faceted area pages capped");

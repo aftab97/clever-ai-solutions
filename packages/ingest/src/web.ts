@@ -150,11 +150,14 @@ export function isJunkPage(url: string): boolean {
   return JUNK_PATH.test(u.pathname) || TRANSLATION.test(u.pathname) || /[?&](taxonomy|tag|cat|author|feed|replytocom|s)=/i.test(u.search);
 }
 
-/** SEO landing page generated per area or postcode (crawled only if nothing better is left). */
-export const isSeoAreaPage = (url: string) => SEO_AREA_PAGE.test(new URL(url).pathname);
+/** SEO landing page generated per area or postcode, or a faceted results page ("/properties/bungalow-for-sale/in-ince"). */
+export const isSeoAreaPage = (url: string) => {
+  const path = new URL(url).pathname;
+  return SEO_AREA_PAGE.test(path) || /\/(in|near|around)-[a-z0-9-]+\/?$/i.test(path);
+};
 
 /** A further page of the same listing results: ?page=2, /page/2, &pg=3, &start=20, /p2. */
-const PAGE_PARAM = /^(page|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i;
+const PAGE_PARAM = /^(page|paged|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i;
 export function isPaginationOf(candidate: string, indexUrl: string): boolean {
   let a: URL, b: URL;
   try { a = new URL(candidate); b = new URL(indexUrl); } catch { return false; }
@@ -186,7 +189,7 @@ export function urlPriority(url: string, start: string): number {
 
 // One property's page: /property/12-high-st, /properties/the-residence-m1, /homes/1256, /to-let/123-flat-2.
 // Not an index (/property-search, /properties?page=2). Sales pages count too (since 17 Dec 2026).
-const DETAIL_SEGMENT = /\/(property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|for-?sale|sales?|buy|flats?|apartments?)\/[^/?#]+/i;
+const DETAIL_SEGMENT = /\/(property-for-sale|property-to-(rent|let)|property|properties|homes?|listings?|to-?let|to-?rent|rentals?|lettings?|for-?sale|sales?|buy|flats?|apartments?)\/[^/?#]+/i;
 const NOT_DETAIL = /(search|results|area-guide|guide|page\/\d|valuation|(photos?|gallery|floor-?plans?|map|epc|print)\/?$)/i;
 export function isListingDetailPath(path: string): boolean {
   if (LOW_VALUE.test(path) || NOT_LISTING.test(path)) return false;
