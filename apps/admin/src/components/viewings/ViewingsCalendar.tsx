@@ -10,7 +10,7 @@ import { ViewingDetail } from "./ViewingDetail";
 type View = "day" | "week" | "month" | "list";
 type Placed<V> = { v: V; day: string; start: number; end: number };
 
-const HOUR_PX = 52;
+const HOUR_PX = 64;
 const VIEWS: { id: View; label: string }[] = [
   { id: "day", label: "Day" }, { id: "week", label: "Week" }, { id: "month", label: "Month" }, { id: "list", label: "List" },
 ];
@@ -121,13 +121,13 @@ function Legend() {
 
 function EventBlock<V extends CalendarViewing>({ e, style, onOpen }: { e: Placed<V>; style: React.CSSProperties; onOpen: (id: string) => void }) {
   const k = KIND_STYLE[viewingKind(e.v)];
-  const tall = Number(style.height) >= 40;
+  const tall = Number(style.height) >= 28;
   return (
     <button type="button" onClick={() => onOpen(e.v.id)} style={style}
       title={`${hhmm(e.start)} ${e.v.property.address ?? ""} · ${e.v.name}`}
-      className={`absolute overflow-hidden rounded-md px-1.5 py-0.5 text-left text-xs leading-tight shadow-sm ring-1 ring-white focus:z-20 focus:outline-none focus:ring-2 focus:ring-gray-900 ${k.block} ${fadedStatus(e.v.status) ? "opacity-60" : ""}`}>
-      <span className="block truncate"><span className="font-semibold">{hhmm(e.start)}</span> {shortAddress(e.v.property.address)}</span>
-      {tall && <span className="block truncate opacity-90">{e.v.name}</span>}
+      className={`absolute overflow-hidden rounded-md px-1.5 py-px text-left text-[11px] leading-[13px] shadow-sm ring-1 ring-white focus:z-20 focus:outline-none focus:ring-2 focus:ring-gray-900 ${k.block} ${fadedStatus(e.v.status) ? "opacity-60" : ""}`}>
+      <span className="block truncate font-semibold">{shortAddress(e.v.property.address)}</span>
+      {tall && <span className="block truncate opacity-90">{hhmm(e.start)}, {e.v.name}</span>}
     </button>
   );
 }
