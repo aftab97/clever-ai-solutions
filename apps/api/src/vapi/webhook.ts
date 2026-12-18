@@ -1,10 +1,11 @@
 // Vapi server URL: assistant-request (pick the business by the number called), tool-calls, end-of-call-report.
-import { getBusiness, recordNumberCall, resolveBusinessForCall, upsertCall } from "@cas/db";
+import { getBusiness, recordCallStart, recordNumberCall, resolveBusinessForCall, upsertCall } from "@cas/db";
 import type { Business, ToolName } from "@cas/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { config } from "../config";
 import { VERTICAL_MODULES } from "../verticals";
 import { buildAssistant } from "./assistant";
+import { checkCallLimits, LIMIT_MESSAGE } from "./limits";
 
 type VapiMessage = {
   type: string;
@@ -105,7 +106,25 @@ export async function vapiRoutes(app: FastifyInstance) {
         }
         remember(message.call?.id, business.id);
         recordNumberCall(calledNumber(message), phoneNumberId(message)).catch((err) => req.log.warn({ err }, "couldn't record call on number"));
-        const assistant = await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`, new Date(), { callerNumber: customerNumber(message) });
+        // Record the call now so per-caller limits count it, then check spend/abuse limits.
+        if (callId) {
+          await recordCallStart({ id: callId, business_id: business.id, called_number: calledNumber(message), customer_number: customerNumber(message) })
+            .catch((err) => req.log.warn({ err }, "couldn't record call start"));
+        }
+        let line: "client" | "demo" = "demo";
+        try {
+          const limit = await checkCallLimits({ business, calledNumber: calledNumber(message), phoneNumberId: phoneNumberId(message), customerNumber: customerNumber(message) });
+          if (!limit.ok) {
+            req.log.warn({ event: limit.event, callId, business: business.slug, called: calledNumber(message), customer: customerNumber(message), ...limit.detail }, `call refused: ${limit.event}`);
+            if (callId) await upsertCall({ id: callId, business_id: business.id, called_number: calledNumber(message), customer_number: customerNumber(message), started_at: null, ended_at: new Date().toISOString(), duration_seconds: 0, ended_reason: `limit: ${limit.event}`, summary: null, transcript: null, recording_url: null, cost_usd: null }).catch(() => undefined);
+            return { error: LIMIT_MESSAGE };
+          }
+          line = limit.line;
+        } catch (err) {
+          // Never block a call because the limit check itself failed.
+          req.log.error({ event: "limits", callId, business: business.slug, err }, "limit check failed; allowing the call");
+        }
+        const assistant = await buildAssistant(business, `${baseUrl(req)}/vapi/webhook`, new Date(), { callerNumber: customerNumber(message), line });
         req.log.info({ event: "call_start", callId, business: business.slug, called: calledNumber(message), customer: customerNumber(message), phoneNumberId: phoneNumberId(message), ms: Date.now() - t0 }, `call started for ${business.slug}`);
         return { assistant };
       }

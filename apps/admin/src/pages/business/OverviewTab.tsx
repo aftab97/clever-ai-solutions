@@ -10,6 +10,7 @@ import { api, formatDate, relativeTime } from "../../lib/api";
 import { numberPurpose } from "../../lib/status";
 import { ModelPicker } from "../SettingsPage";
 import { RunSlideout } from "./PipelineTab";
+import { SpendCard } from "./SpendCard";
 
 type ViewingSchedule = Partial<Record<WeekdayKey, string[]>>;
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
@@ -227,6 +228,7 @@ export function OverviewTab({ business, vertical }: { business: Business; vertic
       </div>
 
       <div className="space-y-6">
+        <SpendCard business={business} />
         <Card>
           <CardHeader title="Phone numbers" actions={<Button size="sm" variant="outline" icon={<Phone className="h-4 w-4" />} isLoading={provision.isPending} onClick={() => provision.mutate()}>Provision</Button>} />
           <CardContent>

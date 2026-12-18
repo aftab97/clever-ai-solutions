@@ -9,8 +9,11 @@ export async function upsertCall(call: Omit<CallRecord, "created_at">): Promise<
       ${call.ended_at}, ${call.duration_seconds}, ${call.ended_reason}, ${call.summary}, ${call.transcript},
       ${call.recording_url}, ${call.cost_usd})
     on conflict (id) do update set
-      business_id = excluded.business_id, ended_at = excluded.ended_at, duration_seconds = excluded.duration_seconds,
-      ended_reason = excluded.ended_reason, summary = excluded.summary, transcript = excluded.transcript,
+      business_id = coalesce(excluded.business_id, calls.business_id),
+      called_number = coalesce(excluded.called_number, calls.called_number),
+      customer_number = coalesce(excluded.customer_number, calls.customer_number),
+      started_at = coalesce(excluded.started_at, calls.started_at), ended_at = excluded.ended_at, duration_seconds = excluded.duration_seconds,
+      ended_reason = coalesce(excluded.ended_reason, calls.ended_reason), summary = excluded.summary, transcript = excluded.transcript,
       recording_url = excluded.recording_url, cost_usd = excluded.cost_usd`;
 }
 

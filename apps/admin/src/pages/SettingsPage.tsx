@@ -67,12 +67,55 @@ export function ModelPicker({ id, label, hint, options, value, onChange, provide
   );
 }
 
+type Limits = { daily_demo_cap_usd: number | null; caller_calls_per_hour: number | null };
+
+function LimitsCard() {
+  const qc = useQueryClient();
+  const limits = useQuery({ queryKey: ["settings", "limits"], queryFn: () => api<Limits>("/settings/limits") });
+  const [daily, setDaily] = useState("");
+  const [perCaller, setPerCaller] = useState("");
+  useEffect(() => {
+    if (limits.data) {
+      setDaily(limits.data.daily_demo_cap_usd == null ? "" : String(limits.data.daily_demo_cap_usd));
+      setPerCaller(limits.data.caller_calls_per_hour == null ? "" : String(limits.data.caller_calls_per_hour));
+    }
+  }, [limits.data]);
+  const save = useMutation({
+    mutationFn: () => api<Limits>("/settings/limits", { method: "PUT", body: {
+      daily_demo_cap_usd: daily.trim() === "" ? null : Number(daily),
+      caller_calls_per_hour: perCaller.trim() === "" ? null : Number(perCaller),
+    } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["settings", "limits"] }),
+  });
+  return (
+    <Card>
+      <CardHeader title="Spend limits" subtitle="Protects demo lines from abuse. Client numbers are never limited. Each business's own cap is on its Overview tab." />
+      <CardContent className="space-y-4">
+        {(limits.error || save.error) && <Alert tone="red">{((limits.error || save.error) as Error).message}</Alert>}
+        {save.isSuccess && <Alert tone="green">Saved. New calls use these limits.</Alert>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField label="Daily cap across all demo lines (USD)" htmlFor="daily-cap" hint="London day. When reached, demo calls hear the limit message and you get one email. Blank = no cap.">
+            <Input id="daily-cap" type="number" min={0} step="1" placeholder="No cap" value={daily} onChange={(e) => setDaily(e.target.value)} />
+          </FormField>
+          <FormField label="Calls per caller per hour" htmlFor="per-caller" hint="Across all demo lines, counting refused attempts. Blank = no limit.">
+            <Input id="per-caller" type="number" min={0} step="1" placeholder="No limit" value={perCaller} onChange={(e) => setPerCaller(e.target.value)} />
+          </FormField>
+        </div>
+        <p className="text-xs text-gray-500">Demo calls also end after 6 minutes, or after 30 seconds of silence.</p>
+      </CardContent>
+      <CardFooter className="flex justify-end">
+        <Button isLoading={save.isPending} onClick={() => save.mutate()}>Save limits</Button>
+      </CardFooter>
+    </Card>
+  );
+}
+
 export function SettingsPage() {
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings", "models"], queryFn: () => api<ModelSettingsResponse>("/settings/models") });
   const [extraction, setExtraction] = useState<ModelChoice | null>(null);
   const [agent, setAgent] = useState<ModelChoice | null>(null);
-  usePageHeader({ title: "Settings", subtitle: "Models used by the pipeline and the voice agent" }, []);
+  usePageHeader({ title: "Settings", subtitle: "Models, and spend limits for demo lines" }, []);
 
   useEffect(() => {
     if (settings.data) {
@@ -106,6 +149,7 @@ export function SettingsPage() {
           <Button isLoading={save.isPending} onClick={() => save.mutate()}>Save models</Button>
         </CardFooter>
       </Card>
+      <LimitsCard />
       <p className="text-xs text-gray-500">Prices are approximate list prices; check each provider's pricing page.</p>
     </div>
   );

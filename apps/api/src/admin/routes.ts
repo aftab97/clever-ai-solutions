@@ -3,7 +3,7 @@ import {
   addPhoneNumber, approvedTopicCounts, purgeCallerData, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
   deletePhoneNumber, getBusiness, getCoreActivity, getDocument, getRun, getSetting, lettings, listBusinesses,
   listChunks, listDocuments, listDraftIds, listExtracted, listPhoneNumbers, listRuns, listSteps, searchChunks,
-  setSetting, updateBusiness, updateDocument,
+  setSetting, updateBusiness, updateDocument, businessSpend, getSpendLimits, LIMITS_SETTING_KEY, type SpendLimits,
 } from "@cas/db";
 import {
   applyExtracted, currentExtractionChoice, EXTRACTION_SETTING_KEY, embedQuery, providerConfigured, rejectExtracted,
@@ -107,6 +107,25 @@ export async function adminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  // Spend/abuse limits for demo lines (per-business caps live on each business).
+  app.get("/settings/limits", async () => getSpendLimits());
+
+  app.put<{ Body: Partial<SpendLimits> }>("/settings/limits", async (req) => {
+    const current = await getSpendLimits();
+    const parse = (v: unknown, label: string, max: number) => {
+      if (v === null || v === "" || v === 0) return null;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0 || n > max) throw new HttpError(400, `${label} must be a number from 0 to ${max} (blank = no limit)`);
+      return n;
+    };
+    const next: SpendLimits = {
+      daily_demo_cap_usd: "daily_demo_cap_usd" in req.body ? parse(req.body.daily_demo_cap_usd, "Daily cap", 100000) : current.daily_demo_cap_usd,
+      caller_calls_per_hour: "caller_calls_per_hour" in req.body ? (() => { const n = parse(req.body.caller_calls_per_hour, "Calls per caller", 1000); return n == null ? null : Math.round(n); })() : current.caller_calls_per_hour,
+    };
+    await setSetting(LIMITS_SETTING_KEY, next);
+    return next;
+  });
+
   // ---------------------------------------------------------------- businesses
   app.get("/businesses", async () => listBusinesses());
 
@@ -129,7 +148,22 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch<{ Params: Params; Body: Partial<BusinessInput> }>("/businesses/:id", async (req) => {
     await businessOr404(req.params.id);
+    if ("voice_cap_usd" in req.body) {
+      const raw = req.body.voice_cap_usd;
+      if (raw === null || raw === "") req.body.voice_cap_usd = null;
+      else {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0 || n > 10000) throw new HttpError(400, "The spend cap must be a dollar amount (or blank for no cap)");
+        req.body.voice_cap_usd = Math.round(n * 100) / 100;
+      }
+    }
     return updateBusiness(req.params.id, req.body);
+  });
+
+  /** Demo spend since the current demo number was assigned, against the business's cap. */
+  app.get<{ Params: Params }>("/businesses/:id/spend", async (req) => {
+    await businessOr404(req.params.id);
+    return businessSpend(req.params.id);
   });
 
   app.get<{ Params: Params }>("/businesses/:id/checklist", async (req) => checklistStatus(await businessOr404(req.params.id)));

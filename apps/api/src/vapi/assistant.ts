@@ -17,6 +17,12 @@ export async function agentModelFor(business: Business): Promise<ModelChoice> {
   return { provider: config.agent.llmProvider as ModelChoice["provider"], model: config.agent.llmModel };
 }
 
+/** Call length limits: demo lines are kept short (abuse/spend protection); client lines get room for real calls. */
+export const CALL_LIMITS = {
+  demo: { maxDurationSeconds: 360, silenceTimeoutSeconds: 30 },
+  client: { maxDurationSeconds: 1800, silenceTimeoutSeconds: 60 },
+} as const;
+
 export async function buildAssistant(business: Business, webhookUrl: string, now = new Date(), call: CallContext = {}) {
   const vertical = VERTICALS[business.vertical];
   const module = VERTICAL_MODULES[business.vertical];
@@ -46,6 +52,7 @@ export async function buildAssistant(business: Business, webhookUrl: string, now
       ...(config.vapiWebhookToken ? { headers: { Authorization: `Bearer ${config.vapiWebhookToken}` } } : {}),
     },
     serverMessages: ["tool-calls", "end-of-call-report"],
+    ...CALL_LIMITS[call.line ?? "demo"],
     metadata: { businessId: business.id, vertical: business.vertical },
   };
 }

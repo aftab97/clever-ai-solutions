@@ -10,7 +10,7 @@ export interface ToolContext {
 export type ToolHandler = (ctx: ToolContext, args: Record<string, unknown>) => Promise<unknown>;
 
 /** What we know about the incoming call when the assistant is built. */
-export type CallContext = { callerNumber?: string | null };
+export type CallContext = { callerNumber?: string | null; line?: "client" | "demo" };
 
 export interface VerticalModule {
   /** System prompt for this business, built at the start of each call. */

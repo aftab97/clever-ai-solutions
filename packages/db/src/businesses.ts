@@ -33,7 +33,7 @@ export async function createBusiness(input: BusinessInput): Promise<Business> {
 
 const UPDATABLE = [
   "name", "branch_name", "address", "phone", "email", "areas", "website", "office_hours", "on_call_mobile",
-  "alert_mobile", "alert_email", "settings", "description", "custom_items", "status", "demo_expires_at",
+  "alert_mobile", "alert_email", "settings", "description", "custom_items", "status", "demo_expires_at", "voice_cap_usd",
 ] as const;
 
 export async function updateBusiness(id: string, patch: Partial<BusinessInput>): Promise<Business | null> {
@@ -51,6 +51,7 @@ export async function updateBusiness(id: string, patch: Partial<BusinessInput>):
       alert_email = ${next.alert_email as string | null}, settings = ${json(next.settings)},
       description = ${next.description as string | null}, custom_items = ${json(next.custom_items)},
       status = ${next.status as string}, demo_expires_at = ${next.demo_expires_at as string | null},
+      voice_cap_usd = ${next.voice_cap_usd == null ? null : String(next.voice_cap_usd)},
       updated_at = now()
     where id = ${id}
     returning *`;

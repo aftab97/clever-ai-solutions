@@ -29,6 +29,8 @@ export interface Business {
   custom_items: ChecklistItem[];
   status: BusinessStatus;
   demo_expires_at: string | null;
+  /** Voice spend cap (USD) for demo lines, counted from the current demo number's assignment. Null = no cap. Postgres numeric arrives as a string. */
+  voice_cap_usd: string | number | null;
   created_at: string;
   updated_at: string;
 }
@@ -37,7 +39,7 @@ export type BusinessInput = Pick<Business, "name" | "slug" | "vertical"> &
   Partial<
     Pick<
       Business,
-      "branch_name" | "address" | "phone" | "email" | "areas" | "website" | "office_hours" | "on_call_mobile" | "alert_mobile" | "alert_email" | "settings" | "description" | "custom_items" | "status" | "demo_expires_at"
+      "branch_name" | "address" | "phone" | "email" | "areas" | "website" | "office_hours" | "on_call_mobile" | "alert_mobile" | "alert_email" | "settings" | "description" | "custom_items" | "status" | "demo_expires_at" | "voice_cap_usd"
     >
   >;
 
