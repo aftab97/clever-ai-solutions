@@ -344,6 +344,28 @@ export async function adminRoutes(app: FastifyInstance) {
   // ---------------------------------------------------------------- activity
   app.get<{ Params: Params }>("/businesses/:id/activity", async (req) => getCoreActivity(req.params.id));
 
+  /**
+   * A playable link for a call recording. Vapi keeps recordings in private storage, so the stored recording_url
+   * can't be played directly; Vapi's authenticated endpoint answers with a 302 to a short-lived signed URL.
+   */
+  app.get<{ Params: { callId: string } }>("/calls/:callId/recording", async (req) => {
+    const key = process.env.VAPI_API_KEY;
+    if (!key) throw new HttpError(503, "VAPI_API_KEY isn't set on the server");
+    const id = encodeURIComponent(req.params.callId);
+    for (const kind of ["mono-recording", "stereo-recording"]) {
+      const res = await fetch(`https://api.vapi.ai/call/${id}/${kind}`, {
+        headers: { authorization: `Bearer ${key}` },
+        redirect: "manual",
+        signal: AbortSignal.timeout(15000),
+      });
+      const location = res.headers.get("location");
+      if (res.status >= 300 && res.status < 400 && location) return { url: location };
+      if (res.ok) return { url: res.url };
+      if (res.status !== 404) throw new HttpError(502, `Vapi couldn't provide the recording (${res.status})`);
+    }
+    throw new HttpError(404, "No recording for this call");
+  });
+
   // ---------------------------------------------------------------- vertical: letting_agent
   app.get<{ Params: Params }>("/businesses/:id/lettings/properties", async (req) => lettings.listProperties(req.params.id));
   app.put<{ Params: Params; Body: PropertyInput }>("/businesses/:id/lettings/properties", async (req) => {

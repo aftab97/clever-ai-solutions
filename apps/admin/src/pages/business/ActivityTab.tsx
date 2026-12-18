@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { Business, CallRecord, CoreActivity, VerticalDefinition } from "@cas/shared/browser";
-import { Badge, CodeBlock, EmptyState, Slideout, Stat, Table, TableSkeleton, TabBar, TBody, TD, THead, TR } from "../../components/ui";
+import { Badge, EmptyState, Slideout, Stat, Table, TableSkeleton, TabBar, TBody, TD, THead, TR } from "../../components/ui";
 import { api, formatDate } from "../../lib/api";
+import { CallDetail } from "./CallDetail";
 
 const duration = (s: number | null) => (s == null ? "—" : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
 
@@ -97,14 +98,8 @@ export function ActivityTab({ business, vertical }: { business: Business; vertic
         </Table>
       ))}
 
-      <Slideout open={!!call} onClose={() => setCall(null)} title="Call" subtitle={call && `${formatDate(call.started_at)} · ${duration(call.duration_seconds)} · ${call.customer_number ?? ""}`}>
-        {call && (
-          <div className="space-y-4">
-            {call.summary && <div><p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">Summary</p><p className="text-sm text-gray-700">{call.summary}</p></div>}
-            {call.recording_url && <audio controls src={call.recording_url} className="w-full" />}
-            <div><p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">Transcript</p><CodeBlock>{call.transcript ?? "No transcript"}</CodeBlock></div>
-          </div>
-        )}
+      <Slideout open={!!call} onClose={() => setCall(null)} title="Call" subtitle={call ? `${call.customer_number ?? "Unknown caller"} · ${duration(call.duration_seconds)}` : undefined}>
+        {call && <CallDetail call={call} />}
       </Slideout>
     </div>
   );
