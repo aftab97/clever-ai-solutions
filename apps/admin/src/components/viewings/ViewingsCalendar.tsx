@@ -29,7 +29,16 @@ function useNow(): Date {
   return now;
 }
 
-const isPhone = () => typeof window !== "undefined" && window.matchMedia("(max-width: 640px)").matches;
+const isSmallScreen = () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
+const VIEW_KEY = "cas-viewings-view";
+/** Small screens open on the list (a time grid is cramped on a phone); desktop on the week. A choice made this session wins. */
+function initialView(): View {
+  try {
+    const saved = sessionStorage.getItem(VIEW_KEY);
+    if (saved && VIEWS.some((v) => v.id === saved)) return saved as View;
+  } catch { /* storage unavailable */ }
+  return isSmallScreen() ? "list" : "week";
+}
 
 function title(view: View, anchor: string): string {
   if (view === "day") return fmtDay(anchor, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -61,7 +70,11 @@ export function ViewingsCalendar<V extends CalendarViewing>({ viewings, renderCa
 }) {
   const now = useNow();
   const today = londonClock(now).day;
-  const [view, setView] = useState<View>(() => (isPhone() ? "day" : "week"));
+  const [view, setViewState] = useState<View>(initialView);
+  const setView = (v: View) => {
+    setViewState(v);
+    try { sessionStorage.setItem(VIEW_KEY, v); } catch { /* storage unavailable */ }
+  };
   const [anchor, setAnchor] = useState(today);
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -75,25 +88,23 @@ export function ViewingsCalendar<V extends CalendarViewing>({ viewings, renderCa
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
+        <div className="order-first flex w-full rounded-md border border-gray-300 bg-white p-0.5 sm:order-last sm:ml-auto sm:w-auto" role="group" aria-label="Calendar view">
+          {VIEWS.map((x) => (
+            <button key={x.id} type="button" aria-pressed={view === x.id} onClick={() => setView(x.id)}
+              className={`min-h-[40px] flex-1 rounded px-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500 sm:min-h-0 sm:flex-none sm:py-1 ${view === x.id ? "bg-primary-50 text-primary-700" : "text-gray-600 hover:bg-gray-50"}`}>
+              {x.label}
+            </button>
+          ))}
+        </div>
         {view !== "list" && (
           <div className="flex items-center gap-1">
-            <button type="button" onClick={() => setAnchor(today)} className="mr-1 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500">Today</button>
-            <button type="button" aria-label="Previous" onClick={() => setAnchor(step(view, anchor, -1))} className="rounded-full p-1.5 text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"><ChevronLeft className="h-5 w-5" /></button>
-            <button type="button" aria-label="Next" onClick={() => setAnchor(step(view, anchor, 1))} className="rounded-full p-1.5 text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"><ChevronRight className="h-5 w-5" /></button>
+            <button type="button" onClick={() => setAnchor(today)} className="mr-1 min-h-[40px] rounded-md border border-gray-300 bg-white px-3 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-primary-500 sm:min-h-0 sm:py-1.5">Today</button>
+            <button type="button" aria-label="Previous" onClick={() => setAnchor(step(view, anchor, -1))} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 sm:h-8 sm:w-8"><ChevronLeft className="h-5 w-5" /></button>
+            <button type="button" aria-label="Next" onClick={() => setAnchor(step(view, anchor, 1))} className="inline-flex h-10 w-10 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 sm:h-8 sm:w-8"><ChevronRight className="h-5 w-5" /></button>
           </div>
         )}
         <h2 className="text-lg font-semibold text-gray-900">{title(view, anchor)}</h2>
-        <div className="ml-auto flex flex-wrap items-center gap-4">
-          <Legend />
-          <div className="inline-flex rounded-md border border-gray-300 bg-white p-0.5" role="group" aria-label="Calendar view">
-            {VIEWS.map((x) => (
-              <button key={x.id} type="button" aria-pressed={view === x.id} onClick={() => setView(x.id)}
-                className={`rounded px-3 py-1 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary-500 ${view === x.id ? "bg-primary-50 text-primary-700" : "text-gray-600 hover:bg-gray-50"}`}>
-                {x.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <Legend />
       </div>
 
       {view === "day" && <TimeGrid days={[anchor]} events={placed} today={today} now={now} onOpen={setOpenId} />}

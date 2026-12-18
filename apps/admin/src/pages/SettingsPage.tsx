@@ -129,11 +129,11 @@ export function SettingsPage() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["settings"] }),
   });
 
-  if (!settings.data) return <div className="p-6">{settings.error ? <Alert tone="red">{(settings.error as Error).message}</Alert> : null}</div>;
+  if (!settings.data) return <div className="p-4 sm:p-6">{settings.error ? <Alert tone="red">{(settings.error as Error).message}</Alert> : null}</div>;
   const d = settings.data;
 
   return (
-    <div className="p-6 max-w-3xl space-y-6">
+    <div className="p-4 sm:p-6 max-w-3xl space-y-6">
       <Card>
         <CardHeader title="Models" subtitle="Switch providers and models without code changes. API keys stay in the server's environment." />
         <CardContent className="space-y-6">

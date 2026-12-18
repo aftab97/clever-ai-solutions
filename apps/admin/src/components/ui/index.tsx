@@ -2,8 +2,9 @@
 // Tailwind 3 with a blue `primary` scale, gray-50 canvas, white surfaces, gray-200 borders,
 // rounded-md controls, small uppercase table headers and rounded-full status pills.
 import { X } from "lucide-react";
+import { createPortal } from "react-dom";
 import {
-  forwardRef, useEffect, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode,
+  forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type InputHTMLAttributes, type ReactNode,
   type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from "react";
 
@@ -68,7 +69,7 @@ Card.displayName = "Card";
 
 export function CardHeader({ title, subtitle, actions, className = "" }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <div className={cx("px-6 py-4 border-b border-gray-200 flex items-start justify-between gap-4", className)}>
+    <div className={cx("px-4 sm:px-6 py-4 border-b border-gray-200 flex flex-wrap items-start justify-between gap-x-4 gap-y-2", className)}>
       <div className="min-w-0">
         <h3 className="text-sm font-semibold text-gray-900">{title}</h3>
         {subtitle && <p className="mt-0.5 text-sm text-gray-500">{subtitle}</p>}
@@ -78,9 +79,9 @@ export function CardHeader({ title, subtitle, actions, className = "" }: { title
   );
 }
 
-export const CardContent = ({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) => <div className={cx("px-6 py-4", className)} {...props} />;
+export const CardContent = ({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) => <div className={cx("px-4 sm:px-6 py-4", className)} {...props} />;
 export const CardFooter = ({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) => (
-  <div className={cx("px-6 py-4 border-t border-gray-200 bg-gray-50 rounded-b-lg", className)} {...props} />
+  <div className={cx("px-4 sm:px-6 py-4 border-t border-gray-200 bg-gray-50 rounded-b-lg", className)} {...props} />
 );
 
 // ------------------------------------------------------------------ Form controls
@@ -167,7 +168,7 @@ export function Table({ children, className = "" }: { children: ReactNode; class
   return (
     <div className={cx("bg-white shadow-sm rounded-lg border border-gray-200 overflow-hidden", className)}>
       <div className="overflow-x-auto">
-        <table className="min-w-full divide-y divide-gray-200">{children}</table>
+        <table className="min-w-[640px] sm:min-w-full w-full divide-y divide-gray-200">{children}</table>
       </div>
     </div>
   );
@@ -180,7 +181,7 @@ export function THead({ columns }: { columns: (string | { label: string; align?:
         {columns.map((c) => {
           const col = typeof c === "string" ? { label: c, align: "left" as const } : c;
           return (
-            <th key={col.label} className={cx("px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider", col.align === "right" ? "text-right" : "text-left")}>
+            <th key={col.label} className={cx("px-4 sm:px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider", col.align === "right" ? "text-right" : "text-left")}>
               {col.label}
             </th>
           );
@@ -195,7 +196,7 @@ export const TR = ({ children, onClick, className = "" }: { children: ReactNode;
   <tr onClick={onClick} className={cx("hover:bg-gray-50", onClick && "cursor-pointer", className)}>{children}</tr>
 );
 export const TD = ({ children, className = "", right = false, title }: { children?: ReactNode; className?: string; right?: boolean; title?: string }) => (
-  <td title={title} className={cx("px-6 py-4 text-sm text-gray-500", right && "text-right whitespace-nowrap", className)}>{children}</td>
+  <td title={title} className={cx("px-4 sm:px-6 py-4 text-sm text-gray-500", right && "text-right whitespace-nowrap", className)}>{children}</td>
 );
 
 export function LinkButton({ children, onClick, tone = "primary", disabled }: { children: ReactNode; onClick: () => void; tone?: "primary" | "green" | "red"; disabled?: boolean }) {
@@ -250,71 +251,91 @@ export function Alert({ tone = "blue", title, children }: { tone?: "blue" | "red
 
 // ------------------------------------------------------------------ Modal & slideout
 
-function useEscape(open: boolean, onClose: () => void) {
+/** Escape closes, the page behind stops scrolling, and focus moves into the dialog and back again on close. */
+function useDialog(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const before = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    const { overflow } = document.body.style;
     document.addEventListener("keydown", onKey);
     document.body.style.overflow = "hidden";
+    ref.current?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "unset";
+      document.body.style.overflow = overflow;
+      before?.focus?.({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
+  return ref;
 }
+
+/**
+ * Dialogs render into <body> so their position never depends on the page around them
+ * (a parent's `space-y-*` margin or transform used to push panels down the screen).
+ */
+const toBody = (node: ReactNode) => (typeof document === "undefined" ? null : createPortal(node, document.body));
 
 const modalSizes = { sm: "max-w-md", md: "max-w-lg", lg: "max-w-2xl", xl: "max-w-4xl" };
 
 export function Modal({ open, onClose, title, size = "md", children }: {
   open: boolean; onClose: () => void; title: string; size?: keyof typeof modalSizes; children: ReactNode;
 }) {
-  useEscape(open, onClose);
+  const ref = useDialog(open, onClose);
   if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
+  return toBody(
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-labelledby="modal-title" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cx("relative w-full bg-white rounded-lg shadow-xl my-4 max-h-[90vh] flex flex-col", modalSizes[size])}>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 flex-shrink-0">
+      <div ref={ref} tabIndex={-1} className={cx("relative w-full bg-white rounded-t-xl sm:rounded-lg shadow-xl max-h-[90dvh] flex flex-col outline-none pb-[env(safe-area-inset-bottom)]", modalSizes[size])}>
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-gray-200 flex-shrink-0">
           <h2 id="modal-title" className="text-lg font-semibold text-gray-900 truncate pr-4">{title}</h2>
-          <button onClick={onClose} className="p-1 text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100 transition-colors" aria-label="Close">
+          <button onClick={onClose} className="inline-flex h-10 w-10 items-center justify-center text-gray-400 hover:text-gray-600 rounded-md hover:bg-gray-100 transition-colors" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="overflow-y-auto flex-1">{children}</div>
+        <div className="overflow-y-auto overscroll-contain flex-1 min-h-0">{children}</div>
       </div>
-    </div>
+    </div>,
   );
 }
 
 export const ModalContent = ({ children, className = "" }: { children: ReactNode; className?: string }) => (
-  <div className={cx("px-6 py-4 space-y-4", className)}>{children}</div>
+  <div className={cx("px-4 sm:px-6 py-4 space-y-4", className)}>{children}</div>
 );
 export const ModalFooter = ({ children }: { children: ReactNode }) => (
-  <div className="px-6 py-4 border-t border-gray-200 bg-gray-50 rounded-b-lg flex justify-end gap-3">{children}</div>
+  <div className="px-4 sm:px-6 py-4 border-t border-gray-200 bg-gray-50 sm:rounded-b-lg flex flex-wrap justify-end gap-3">{children}</div>
 );
 
-export function Slideout({ open, onClose, title, subtitle, banner, children, width = "max-w-2xl" }: {
+/**
+ * Side panel. Phones: a full-screen sheet. Larger screens: a full-height panel on the right.
+ * The header stays put and only the body scrolls; heights use 100dvh so mobile browser bars never cut it off.
+ */
+export function Slideout({ open, onClose, title, subtitle, banner, children, width = "sm:max-w-2xl" }: {
   open: boolean; onClose: () => void; title: ReactNode; subtitle?: ReactNode; banner?: ReactNode; children: ReactNode; width?: string;
 }) {
-  useEscape(open, onClose);
+  const ref = useDialog(open, onClose);
   if (!open) return null;
-  return (
-    <>
-      <div className="fixed inset-0 bg-black/30 z-40" onClick={onClose} />
-      <div className={cx("fixed inset-y-0 right-0 w-full bg-white shadow-xl z-50 flex flex-col", width)} role="dialog" aria-modal="true">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-gray-900 truncate">{title}</h2>
-            {subtitle && <div className="text-sm text-gray-500">{subtitle}</div>}
+  return toBody(
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
+      <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true"
+        className={cx("relative flex h-screen h-dvh w-full flex-col bg-white shadow-xl outline-none", width)}>
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-6 sm:pb-4 sm:pt-4">
+          <div className="min-w-0 pt-1">
+            <h2 className="truncate text-lg font-semibold text-gray-900">{title}</h2>
+            {subtitle && <div className="text-sm text-gray-500 [overflow-wrap:anywhere]">{subtitle}</div>}
           </div>
-          <button onClick={onClose} className="p-2 text-gray-400 hover:text-gray-600 rounded-full hover:bg-gray-100" aria-label="Close">
-            <X className="w-5 h-5" />
+          <button onClick={onClose} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600" aria-label="Close">
+            <X className="h-5 w-5" />
           </button>
         </div>
-        {banner && <div className="px-6 py-3 bg-blue-50 border-b border-blue-100 text-sm text-blue-800">{banner}</div>}
-        <div className="flex-1 overflow-auto p-6">{children}</div>
+        {banner && <div className="shrink-0 border-b border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800 sm:px-6">{banner}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-4 sm:p-6">{children}</div>
       </div>
-    </>
+    </div>,
   );
 }
 
@@ -326,7 +347,7 @@ export function TabBar({ tabs, active, onChange }: { tabs: { id: string; label: 
       {tabs.map((t) => (
         <button key={t.id} type="button" role="tab" aria-selected={active === t.id} onClick={() => onChange(t.id)}
           className={cx(
-            "px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap",
+            "px-4 py-3 sm:py-2 text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap",
             active === t.id ? "text-primary-600 border-primary-600" : "text-gray-500 border-transparent hover:text-gray-700 hover:border-gray-300",
           )}>
           {t.label}
@@ -357,7 +378,7 @@ export function KeyValue({ items }: { items: { label: string; value: ReactNode }
       {items.map((i) => (
         <div key={i.label}>
           <dt className="text-xs font-medium text-gray-400 uppercase tracking-wider">{i.label}</dt>
-          <dd className="mt-1 text-sm text-gray-900 break-words">{i.value ?? <span className="text-gray-400">Not set</span>}</dd>
+          <dd className="mt-1 text-sm text-gray-900 [overflow-wrap:anywhere]">{i.value ?? <span className="text-gray-400">Not set</span>}</dd>
         </div>
       ))}
     </dl>

@@ -17,7 +17,7 @@ function Section({ title, rows, children }: { title: string; rows?: Row[]; child
           {shown.map((r) => (
             <div key={r.label} className={r.wide ? "sm:col-span-2" : undefined}>
               <dt className="text-xs text-gray-500">{r.label}</dt>
-              <dd className="mt-0.5 text-sm text-gray-900">{r.value}</dd>
+              <dd className="mt-0.5 text-sm text-gray-900 [overflow-wrap:anywhere]">{r.value}</dd>
             </div>
           ))}
         </dl>

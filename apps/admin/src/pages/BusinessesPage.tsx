@@ -34,7 +34,7 @@ export function BusinessesPage() {
   const verticalLabel = (id: string) => verticals.data?.find((v) => v.id === id)?.label ?? id;
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="p-4 sm:p-6 space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />

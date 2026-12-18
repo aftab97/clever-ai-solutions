@@ -66,7 +66,7 @@ export function NumbersPage() {
   const lastSync = accountRuns.data?.[0];
 
   return (
-    <div className="p-6 space-y-4">
+    <div className="p-4 sm:p-6 space-y-4">
       {sync.error && <Alert tone="red">{(sync.error as Error).message}</Alert>}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <Stat label="Numbers" value={list.length} />
