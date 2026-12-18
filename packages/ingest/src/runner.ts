@@ -26,6 +26,10 @@ import {
   isPaginationOf, isSeoAreaPage, listingDetailLinks, looksLikeListingUrl, needsBrowser, normaliseUrl,
 } from "./web";
 
+/** Per crawl run: how many times the site answered 429 (too many requests). */
+const rateLimited = new Map<string, number>();
+const MAX_RATE_LIMITED = 5;
+
 /** Per crawl run: once a listings page only shows its listings in the browser, render the site's other listing pages directly. */
 const siteNeedsBrowser = new Map<string, boolean>();
 
@@ -160,12 +164,20 @@ async function crawlPages(runId: string, businessId: string, startUrl: string, c
       for (const l of pages.reverse()) enqueue(l, "index", true);
       for (const l of listingDetailLinks(page.links, startUrl)) enqueue(l, "detail");
     }
-    await new Promise((r) => setTimeout(r, 400)); // be polite to the site
+    // Be polite; slow right down if the site says we're sending too many requests, and stop if it keeps saying so
+    // (one site was asked ~150 times while refusing).
+    const limited = rateLimited.get(runId) ?? 0;
+    if (limited >= MAX_RATE_LIMITED) {
+      log.warn?.({ event: "crawl_rate_limited", runId, businessId, limited }, "site keeps refusing (429): crawl stopped early");
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 400 + limited * 5000));
     next = null;
     for (const k of ["index", "info", "detail"] as const) {
       if (used[k] < budget[k] && queues[k].length) { next = { url: queues[k].shift()!, kind: k }; break; }
     }
   }
+  rateLimited.delete(runId);
   log.info?.({ event: "crawl_budget", runId, businessId, used, left: { info: queues.info.length, index: queues.index.length, detail: queues.detail.length } }, "crawl finished");
 }
 
@@ -205,7 +217,10 @@ async function fetchAndMap(
       }
     }
     if (!page) throw new Error("Nothing fetched");
-    if (!page.ok) throw new PipelineError(page.code, page.error, page.retryable);
+    if (!page.ok) {
+      if (page.code === "http_429") rateLimited.set(runId, (rateLimited.get(runId) ?? 0) + 1);
+      throw new PipelineError(page.code, page.error, page.retryable);
+    }
     links = page.links;
     const how = {
       fetchedWith: page.via,

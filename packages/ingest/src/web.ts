@@ -52,7 +52,7 @@ export async function discoverUrls(
     }
   }
 
-  let page = mode === "always" ? await fetchPageWithBrowser(start) : await fetchPage(start);
+  let page = mode === "always" ? await fetchPageWithBrowser(start) : await fetchPageWithRetry(start);
   const sameSiteLinks = (p: FetchResult) => (p.ok ? p.links.filter((l) => l.startsWith(origin) && !SKIP_EXT.test(l)) : []);
   // A start page built with JavaScript has few or no links in the download: ask the browser instead.
   if (mode === "auto" && fromSitemap === 0 && (sameSiteLinks(page).length < 3 || (!page.ok && page.code === "http_403"))) {
@@ -202,11 +202,11 @@ export type FetchResult =
   | { ok: true; title: string; text: string; links: string[]; via: "http" | "browser"; pager?: Pager; dataResponses?: number; renderMs?: number; extraPages?: number }
   | { ok: false; error: string; code: string; retryable: boolean };
 
-export async function fetchPage(url: string): Promise<FetchResult> {
+export async function fetchPage(url: string, timeoutMs = 15000): Promise<FetchResult> {
   if (!isPublicHttpUrl(url)) return { ok: false, code: "blocked_url", retryable: false, error: "Not a public web address" };
   let res: Response;
   try {
-    res = await fetch(url, { headers: { "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(15000) });
+    res = await fetch(url, { headers: { "user-agent": USER_AGENT }, redirect: "follow", signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const timedOut = (err as Error).name === "TimeoutError";
     return { ok: false, code: timedOut ? "timeout" : "network_error", retryable: true, error: timedOut ? "The page took too long to respond" : `Network error: ${(err as Error).message}` };
@@ -227,8 +227,9 @@ export async function fetchPage(url: string): Promise<FetchResult> {
 export async function fetchPageWithRetry(url: string, pauseMs = 3000): Promise<FetchResult> {
   const first = await fetchPage(url);
   if (first.ok || !first.retryable) return first;
-  await new Promise((r) => setTimeout(r, pauseMs));
-  return fetchPage(url);
+  // Rate limited: wait longer before the one retry. Slow site: give it more time.
+  await new Promise((r) => setTimeout(r, first.code === "http_429" ? pauseMs * 5 : pauseMs));
+  return fetchPage(url, first.code === "timeout" ? 30000 : 15000);
 }
 
 /** Results that need a click to see more: a "Load more" button, or ASP.NET postback page links (no real href). */
