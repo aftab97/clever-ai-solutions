@@ -79,6 +79,34 @@ try {
   assert.equal(await claimCallRecap(`${tag}-call`), true);
   assert.equal(await claimCallRecap(`${tag}-call`), false);
 
+  // Post-call recap: demo business, viewing with a confirmed email → one email, never two.
+  const { sendCallRecap } = await import("../src/portal/recap");
+  const { callRecapEmail } = await import("../src/email-templates");
+  const { DEMO_DISCLAIMER, SALES_CONTACT } = await import("@cas/shared");
+  const quiet = { info: () => undefined, error: () => undefined } as never;
+  const [prop] = await sql`insert into la_properties (business_id, ref, address, area, bedrooms, rent_pcm) values (${b.id}, ${`${tag}-P1`}, 'Flat 9, 1 Test Street', 'Testville', 2, 1200) returning id`;
+  await sql`insert into calls (id, business_id) values (${`${tag}-call2`}, ${b.id})`;
+  await sql`insert into la_viewings (business_id, property_id, call_id, slot_start, full_name, mobile, email)
+    values (${b.id}, ${prop!.id}, ${`${tag}-call2`}, now() + interval '2 days', 'Sam Jones', '+447700900111', 'sam@example.com')`;
+  await sendCallRecap((await getBusiness(b.id))!, `${tag}-call2`, "Booked a viewing", quiet);
+  await sendCallRecap((await getBusiness(b.id))!, `${tag}-call2`, "Booked a viewing", quiet);
+  const recaps = await sql`select * from notifications where business_id = ${b.id} and channel = 'email' and to_number = 'sam@example.com'`;
+  assert.equal(recaps.length, 1, "one recap attempt per call, recorded like other emails");
+  assert.match(String(recaps[0]!.body), /^\[DEMO\] Your call with/);
+  // No viewing on the call → no recap.
+  await sql`insert into calls (id, business_id) values (${`${tag}-call3`}, ${b.id})`;
+  assert.equal(await sendCallRecap((await getBusiness(b.id))!, `${tag}-call3`, null, quiet), false);
+
+  const mail = callRecapEmail({ agency: "Townhouse", fullName: "Sam Jones", summary: "Asked about Flat 3", viewings: [{ address: "Flat 3", when: "Monday 21 December at 11:00" }],
+    portal: { url: "https://x.test/portal/abc", expiresOn: "Friday 25 December" } });
+  for (const part of [mail.html, mail.text]) {
+    assert.ok(part.includes(DEMO_DISCLAIMER) && part.includes(SALES_CONTACT.email), "disclaimer and contact");
+    assert.ok(part.includes("https://x.test/portal/abc") && part.includes("works until Friday 25 December"), "dashboard link and expiry");
+    assert.ok(part.includes("Asked about Flat 3") && part.includes("Monday 21 December at 11:00"), "summary and booking");
+  }
+  assert.match(mail.html, /See your AI receptionist&#39;s dashboard/);
+  assert.ok(!/transcript:/i.test(mail.text), "summary, not the transcript");
+
   // The SPA: /portal/* serves the portal bundle, never the admin one (only when the admin build exists).
   const page = await get(`/portal/${fresh.portal_token}`);
   if (page.statusCode === 200) {
@@ -87,6 +115,9 @@ try {
   }
   console.log("portal tests passed");
 } finally {
+  await sql`delete from notifications where business_id in (select id from businesses where slug like ${`${tag}%`})`;
+  await sql`delete from la_viewings where business_id in (select id from businesses where slug like ${`${tag}%`})`;
+  await sql`delete from la_properties where business_id in (select id from businesses where slug like ${`${tag}%`})`;
   await sql`delete from calls where business_id in (select id from businesses where slug like ${`${tag}%`})`;
   await sql`delete from phone_numbers where number = ${CLIENT}`;
   await sql`delete from businesses where slug like ${`${tag}%`}`;

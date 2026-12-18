@@ -242,3 +242,12 @@ export async function findByAddress(businessId: string, address: string): Promis
     select * from la_properties where business_id = ${businessId} and lower(address) = lower(${address}) limit 1`;
   return rows[0] ?? null;
 }
+
+/** Viewings booked on one call that have a confirmed email (for the post-call recap). */
+export async function viewingsForCall(callId: string): Promise<Viewing[]> {
+  return db()<Viewing[]>`
+    select v.*, p.ref as property_ref, p.address as property_address
+    from la_viewings v join la_properties p on p.id = v.property_id
+    where v.call_id = ${callId} and v.email is not null
+    order by v.slot_start`;
+}

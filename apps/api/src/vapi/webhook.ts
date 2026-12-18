@@ -1,4 +1,5 @@
 // Vapi server URL: assistant-request (pick the business by the number called), tool-calls, end-of-call-report.
+import { sendCallRecap } from "../portal/recap";
 import { getBusiness, recordCallStart, recordNumberCall, resolveBusinessForCall, upsertCall } from "@cas/db";
 import type { Business, ToolName } from "@cas/shared";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -169,6 +170,10 @@ export async function vapiRoutes(app: FastifyInstance) {
         const duration = started && ended ? Math.round((ended.getTime() - started.getTime()) / 1000) : null;
         req.log.info({ event: "call_end", callId, business: business?.slug ?? null, endedReason: message.endedReason ?? null, durationSeconds: duration, costUsd: message.cost ?? null }, `call ended: ${message.endedReason ?? "unknown"}`);
         if (message.analysis?.summary) req.log.info({ event: "call_summary", callId, business: business?.slug ?? null, summary: message.analysis.summary }, "call summary");
+        if (business && message.call?.id) {
+          await sendCallRecap(business, message.call.id, message.analysis?.summary ?? null, req.log)
+            .catch((err) => req.log.error({ event: "call_recap", callId, err }, "recap email failed"));
+        }
         return { ok: true };
       }
 

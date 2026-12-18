@@ -1,6 +1,6 @@
 // Email content. Every email goes through renderEmail (email-layout.ts) for the shared look, contact and disclaimer.
 import { COMPANY, type Business, type Property } from "@cas/shared";
-import { bullets, details, esc, heading, link, para, renderEmail, type Email } from "./email-layout";
+import { bullets, details, esc, heading, link, para, quote, renderEmail, type Email } from "./email-layout";
 
 const money = (n: number) => `£${n.toLocaleString("en-GB")}`;
 
@@ -66,6 +66,51 @@ export function viewingConfirmationEmail(i: ViewingEmailInput): Email {
       para(i.demo ? "As this is a demo, there's nothing to change or cancel." : `Need to change or cancel? Please ${contact || "contact us"} as soon as you can.`),
     ],
     footerLines: [agency, b.address ?? "", b.phone ?? "", b.website ?? ""],
+  });
+}
+
+export type CallRecapInput = {
+  agency: string;
+  fullName: string;
+  summary: string | null;
+  viewings: { address: string; when: string }[];
+  /** Null when the business has no working portal link (then the email has no button). */
+  portal: { url: string; expiresOn: string | null } | null;
+};
+
+/** After a demo call where a viewing was booked: what happened, and the link to the view-only dashboard. */
+export function callRecapEmail(i: CallRecapInput): Email {
+  const firstName = i.fullName.trim().split(/\s+/)[0] || "there";
+  const one = i.viewings.length === 1;
+  return renderEmail({
+    subject: `[DEMO] Your call with ${i.agency}'s AI receptionist`,
+    preheader: "Your call summary, and a link to see your AI receptionist's dashboard.",
+    eyebrow: `${i.agency} · demo`,
+    title: "Here's what your AI receptionist did",
+    demo: true,
+    demoNote: `This call was with an AI receptionist demo that ${COMPANY.name} set up for ${i.agency}. No real viewing has been arranged.`,
+    body: [
+      para(`Hi ${firstName},`),
+      para(`Thanks for trying the AI receptionist we set up for ${i.agency}. Here's a summary of your call.`),
+      heading("Call summary"),
+      quote(i.summary?.trim() || "The summary for this call wasn't available."),
+      heading(one ? "Viewing booked" : "Viewings booked"),
+      details(i.viewings.flatMap((v, n) => [
+        { label: one ? "Property" : `Property ${n + 1}`, value: v.address },
+        { label: "Date and time", value: v.when },
+      ])),
+      ...(i.portal
+        ? [
+            heading("See it from the agency's side"),
+            para(
+              "Your dashboard shows what the receptionist would handle for you day to day: every call with a summary and transcript, " +
+                "viewings booked, repairs logged, leads and messages, and the knowledge it answers from. " +
+                `It's a demo, so it's view-only${i.portal.expiresOn ? `, and the link works until ${i.portal.expiresOn}` : ""}.`,
+            ),
+          ]
+        : [para(`Want to see the dashboard your team would use? Get in touch and we'll show you.`)]),
+    ],
+    button: i.portal ? { label: "See your AI receptionist's dashboard", url: i.portal.url } : undefined,
   });
 }
 

@@ -13,6 +13,9 @@ Sales motion: we create a personalised demo for a prospect agency (crawl their s
 - **One dedicated number per tenant** (not one shared multi-tenant number). Pool of Twilio numbers; demos default to 7 days.
 - **Number reuse**: when assigning, pick in order: never-used → expired demo → demo quiet for 7+ days. Never take a client's number or the public demo number (`claimFreeNumber` in `packages/db/src/businesses.ts`).
 - **Spend limits (demo lines only; client numbers never limited)**: per-business `voice_cap_usd` (default $2, null = none) counted from the current demo number's `assigned_at`, so reassignment resets it; per-caller 5 calls/hour and a $10 London-day cap across demo lines (`app_settings.spend_limits`, Settings page; one email to Aftab when hit). Over a limit, `assistant-request` returns an error Vapi speaks ("This demo has reached its limit…"). Demo calls: max 6 min, 30s silence; client 30 min. Calls are recorded at start (`recordCallStart`). `apps/api/src/vapi/limits.ts`, `packages/db/src/limits.ts`.
+- **Client portal** (`/portal/<token>`, docs/portal.md): view-only, link-based, GET-only API, masked callers, no audio.
+  Demo links expire 7 days after issue (access only, never data); client-number businesses' links don't.
+  Recap email after a demo call with a booked viewing. Disclaimer + sales contact in one place: `packages/shared/src/brand.ts`.
 - **Do NOT delete agency/business data** when a number is reassigned, expires or is removed. No automatic "purge expired demos" endpoint (explicitly declined for now). Manual purge of caller data exists in the admin UI and requires typing the business name.
 - **Voice**: Vapi with transient assistants via `assistant-request` webhook. Telephony: Twilio numbers imported into Vapi (REST, no SDK).
 - **LLMs via Vercel AI SDK v7**, selectable per task from dropdowns in the admin UI (stored in `app_settings`, business-level override for the agent model). Defaults chosen for cost: extraction `gpt-6-luna`; embeddings OpenAI `text-embedding-3-small` at 1536 dims. No local embeddings.
@@ -29,9 +32,10 @@ pnpm monorepo (pnpm@10), TypeScript, Node 24.
   - `src/vapi/`: assistant builder + webhook (tool-calls, end-of-call-report).
   - `src/telephony/provision.ts`: Twilio sync → Vapi register → assign, as pipeline steps; buy UK number (needs Bundle/Address SIDs; costs money, requires explicit confirm).
   - `src/notifier.ts`: console or Twilio SMS/voice alerts and emails; every attempt recorded; returns true only when really sent (the agent never promises a text/email that didn't go). Texts only from numbers with SMS capability (020 numbers have none); voice alerts fall back to the business's own number.
-  - `src/email.ts` + `email-templates.ts`: keyless Gmail via Workspace domain-wide delegation (docs/email.md); viewing confirmations for demo businesses, marked DEMO ONLY.
+  - `src/email.ts` + `email-layout.ts` (the one layout every email uses: site look, sales contact, demo disclaimer) + `email-templates.ts`: keyless Gmail via Workspace domain-wide delegation (docs/email.md); viewing confirmations (demo-marked), post-call recap with the portal link, test email, spend alert.
+  - `src/portal/`: client portal API (`routes.ts`), what it may show (`view.ts`), links (`link.ts`, `PORTAL_BASE_URL`), recap email (`recap.ts`).
   - `src/ops/`: `/api/ops/*` read-only diagnostics (Cloud Run logs, Vapi calls, Twilio alerts, DB status). Token-protected (`ops_public=false`); secrets always masked.
-- `apps/admin`: React 19 + Vite + Tailwind + TanStack Query. Businesses, per-business tabs (Overview, Checklist, Pipeline, Review, Knowledge, Listings/Viewings/Maintenance, Activity, Test agent), Numbers, Settings (model pickers).
+- `apps/admin`: React 19 + Vite + Tailwind + TanStack Query. Two bundles: the console (`index.html`) and the client portal (`portal.html`, `src/portal/`: shell, read-only display components, one data hook layer, one tab per file). Businesses, per-business tabs (Overview, Checklist, Pipeline, Review, Knowledge, Listings/Viewings/Maintenance, Activity, Test agent), Numbers, Settings (model pickers).
 - `packages/db`: postgres.js, `migrations/*.sql` (applied in order; pgvector hnsw cosine), seed (fictional "Hartwell & Co Lettings", slug `hartwell-demo`, public demo number).
 - `packages/ingest`: crawl (sitemap + links, robots), fetch (plain download; headless-browser fallback via the private `cas-browser` Cloud Run service when listings/text are missing: `browser.ts`, `needsBrowser()` in `web.ts`), LLM extract (zod schemas, `generateText` + `Output.object`), checklist mapping, chunk + embed, review/apply, runner with retries; `errors.ts` classifies failures.
 - `packages/shared`: types, tool definitions, verticals + checklists, model lists, London time helpers.
@@ -103,6 +107,7 @@ Logs can contain caller phone numbers and call content: summarise what matters, 
 
 ## Rules
 
+- Infrastructure changes (domains, load balancers, certificates, DNS, secrets plumbing) go through Terraform in `infra/terraform`, never console clicks or ad-hoc gcloud.
 - Changes ship by merging to `main` (auto-deploys). Ask before anything else billable or irreversible: buying phone numbers, deleting GCP resources or data, manual `terraform apply`/`destroy`.
 - **Never ask Aftab to paste secrets into chat**, never echo them, never write them to files other than his local `.env`. Never commit `.env`, `terraform.tfvars` or state.
 - Don't delete business data on number changes (see decisions).

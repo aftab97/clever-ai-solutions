@@ -117,3 +117,21 @@ variable "agent_token_sha256" {
   type        = string
   default     = "ab753a6aa8485eff11f0b26b28d7bcabd6f42a8e3f8a1f3e3c299a079ced8b28"
 }
+
+variable "portal_domain" {
+  description = "Serve the client portal on this domain (e.g. portal.cleveraisolutions.co.uk) via a global HTTPS load balancer (~$18/month). Blank = off; portal links use the run.app URL."
+  type        = string
+  default     = ""
+}
+
+variable "portal_dns_zone" {
+  description = "Cloud DNS managed zone NAME that holds the portal domain, if its DNS is in this project. Blank = add the A record by hand (see the portal_dns_records output)."
+  type        = string
+  default     = ""
+}
+
+variable "company_website" {
+  description = "Where the portal domain sends anything that isn't the portal."
+  type        = string
+  default     = "https://cleveraisolutions.co.uk"
+}

@@ -42,7 +42,8 @@ locals {
 data "google_project" "this" {}
 
 resource "google_project_service" "apis" {
-  for_each           = toset(local.services)
+  # compute (load balancer) and dns only when the portal domain is on.
+  for_each           = toset(concat(local.services, var.portal_domain != "" ? ["compute.googleapis.com", "dns.googleapis.com"] : []))
   service            = each.value
   disable_on_destroy = false
 }
@@ -136,6 +137,11 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "PUBLIC_BASE_URL"
         value = local.public_base_url
+      }
+      env {
+        # Portal links use the portal domain once it's on (portal_domain.tf); blank = PUBLIC_BASE_URL.
+        name  = "PORTAL_BASE_URL"
+        value = var.portal_domain != "" ? "https://${var.portal_domain}" : ""
       }
       env {
         name  = "PUBLIC_DEMO_TENANT_SLUG"
@@ -283,8 +289,8 @@ resource "google_cloud_run_v2_service" "browser" {
   count               = local.renderer_image == "" ? 0 : 1
   name                = "cas-browser"
   location            = var.region
-  deletion_protection = false # stateless: safe for Terraform to replace or remove
-  ingress  = "INGRESS_TRAFFIC_ALL" # reachable, but IAM below only lets cas-api invoke it
+  deletion_protection = false                 # stateless: safe for Terraform to replace or remove
+  ingress             = "INGRESS_TRAFFIC_ALL" # reachable, but IAM below only lets cas-api invoke it
 
   template {
     service_account                  = google_service_account.renderer.email
@@ -300,7 +306,7 @@ resource "google_cloud_run_v2_service" "browser" {
       image = local.renderer_image
 
       resources {
-        limits = { cpu = "2", memory = "2Gi" }
+        limits            = { cpu = "2", memory = "2Gi" }
         cpu_idle          = true # request-based billing: pay only while a page is rendering
         startup_cpu_boost = true
       }
