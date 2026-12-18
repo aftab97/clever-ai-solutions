@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 process.env.ADMIN_TOKEN = "a".repeat(40);
 process.env.VAPI_WEBHOOK_TOKEN = "b".repeat(40);
+process.env.PORTAL_HOST = "portal.example.test";
 
 const { db, closeDb, createBusiness, addPhoneNumber, assignPhoneNumber, resolvePortalToken, regeneratePortalToken, claimCallRecap, getBusiness } = await import("@cas/db");
 const { buildApp } = await import("../src/app");
@@ -31,6 +32,13 @@ try {
   assert.equal(s.stats.calls, 1);
   assert.equal(s.demo, true);
   assert.ok(s.expiresAt, "demo links expire");
+
+  // Through the portal domain only the portal is reachable (backstop to the Firebase Hosting config).
+  const viaPortal = (url: string) => app.inject({ method: "GET", url, headers: { "x-forwarded-host": "portal.example.test" } });
+  assert.equal((await viaPortal(`/api/portal/${token}`)).statusCode, 200, "portal API works through the portal host");
+  for (const url of ["/api/admin/businesses", "/api/ops/status", "/api/health", "/", "/vapi/webhook"]) {
+    assert.equal((await viaPortal(url)).statusCode, 404, `${url} is not reachable through the portal host`);
+  }
 
   const activity = await get(`/api/portal/${token}/activity`);
   const body = activity.body;

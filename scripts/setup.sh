@@ -133,7 +133,7 @@ cmd_bootstrap() {
       && ok "created $sa" || die "SA create failed"
   fi
   for role in roles/run.admin roles/artifactregistry.admin roles/secretmanager.admin roles/iam.serviceAccountAdmin \
-              roles/iam.serviceAccountUser roles/serviceusage.serviceUsageAdmin roles/browser; do
+              roles/iam.serviceAccountUser roles/serviceusage.serviceUsageAdmin roles/browser roles/firebase.admin; do
     gcloud projects add-iam-policy-binding "$project" --member "serviceAccount:$sa" --role "$role" --condition=None >/dev/null \
       || die "couldn't grant $role"
   done

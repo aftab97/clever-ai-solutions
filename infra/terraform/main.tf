@@ -42,8 +42,7 @@ locals {
 data "google_project" "this" {}
 
 resource "google_project_service" "apis" {
-  # compute (load balancer) and dns only when the portal domain is on.
-  for_each           = toset(concat(local.services, var.portal_domain != "" ? ["compute.googleapis.com", "dns.googleapis.com"] : []))
+  for_each           = toset(local.services)
   service            = each.value
   disable_on_destroy = false
 }
@@ -139,9 +138,14 @@ resource "google_cloud_run_v2_service" "api" {
         value = local.public_base_url
       }
       env {
-        # Portal links use the portal domain once it's on (portal_domain.tf); blank = PUBLIC_BASE_URL.
+        # Portal links use the portal domain once it's live (portal_domain.tf); blank = PUBLIC_BASE_URL.
         name  = "PORTAL_BASE_URL"
-        value = var.portal_domain != "" ? "https://${var.portal_domain}" : ""
+        value = var.portal_domain_live && var.portal_domain != "" ? "https://${var.portal_domain}" : ""
+      }
+      env {
+        # Requests through this host may only reach the portal (backstop to the Firebase Hosting config).
+        name  = "PORTAL_HOST"
+        value = var.portal_domain
       }
       env {
         name  = "PUBLIC_DEMO_TENANT_SLUG"

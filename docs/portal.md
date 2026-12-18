@@ -19,19 +19,28 @@ A view-only dashboard an agency opens from a link, like a booking confirmation: 
   summary, the booking and a button to the dashboard (`apps/api/src/portal/recap.ts`, once per call via
   `calls.recap_sent_at`).
 
-## Own domain (portal.cleveraisolutions.co.uk), not turned on yet
+## Own domain (portal.cleveraisolutions.co.uk) via Firebase Hosting
 
-Cloud Run domain mappings aren't available in europe-west2 and are preview-only, so `infra/terraform/portal_domain.tf`
-puts a global external HTTPS load balancer (serverless NEG → cas-api, Google-managed certificate) in front of the
-portal paths only; anything else on that domain redirects to the company website. About **$18/month** once on.
+Cloud Run domain mappings aren't available in europe-west2 (and are preview-only), so `infra/terraform/portal_domain.tf`
+puts **Firebase Hosting** in front of cas-api for the portal only. Free at our traffic (10 GB/month transfer free, then
+$0.15/GB on the pay-as-you-go plan this project is on), with a free auto-renewing Google-managed certificate. Each request
+through Hosting must finish within 60 seconds (portal pages take well under a second).
 
-To turn it on (all through Terraform, merged to main):
-1. The deploy service account needs load balancer rights: add `roles/compute.loadBalancerAdmin` and
-   `roles/compute.networkAdmin` (and `roles/dns.admin` if DNS is in Cloud DNS) to the bootstrap role list in
-   `scripts/setup.sh` and re-run `./scripts/setup.sh bootstrap`.
-2. Set `portal_domain = "portal.cleveraisolutions.co.uk"` (variable default or CI env) and merge.
-3. DNS: the domain's nameservers are `ns-cloud-c1..c4.googledomains.com`. If that's a Cloud DNS zone in this project,
-   also set `portal_dns_zone` to the zone name and Terraform adds the record. Otherwise (Squarespace Domains,
-   formerly Google Domains), add the A record from the `portal_dns_records` output by hand:
-   `portal  A  <load balancer IP>  TTL 300`. The certificate goes active 15-60 minutes after it resolves.
-4. `PORTAL_BASE_URL` switches automatically, so new portal links and recap emails use the new domain.
+What the domain serves: `/portal/**`, `/api/portal/**` and `/assets/**` are rewritten to cas-api. `/`, `/vapi/**`,
+`/api/admin/**`, `/api/ops/**` and `/api/health` redirect to the company website; anything else is Firebase's 404.
+Backstop in the API: requests whose `X-Forwarded-Host` is `PORTAL_HOST` can only reach portal paths (`isPortalPath` in
+`apps/api/src/app.ts`). Admin and ops stay on the run.app URL. Firebase strips cookies except `__session`; the portal uses
+none (the token is in the link).
+
+Turning it on:
+1. **Once:** `./scripts/setup.sh bootstrap` (adds `roles/firebase.admin` to the deploy service account). CI checks for that
+   right on every deploy (`scripts/ci/tf-env.sh` → `portal_firebase_ready`); until it's there, nothing is created and
+   deploys stay green. After bootstrap, re-run the latest deploy (Actions → Run workflow) or merge anything.
+2. **DNS (by hand):** the domain's nameservers are `ns-cloud-c1..c4.googledomains.com` (Squarespace Domains), which
+   Terraform can't manage. Add the records from the `portal_dns_records` output (also shown in the Firebase console under
+   Hosting → cleveraisolutions-portal → Custom domains). Usually a TXT ownership record and an A record for `portal`, plus a
+   certificate check record. Read them with `cd infra/terraform && terraform output portal_dns_records`.
+3. **Wait** until `terraform output portal_domain_status` shows `host_state = HOST_ACTIVE` and `cert_state = CERT_ACTIVE`
+   (minutes to a few hours after DNS resolves). Meanwhile the portal also answers on `https://cleveraisolutions-portal.web.app`.
+4. **Go live:** set `portal_domain_live = true` (variables.tf default) and merge. `PORTAL_BASE_URL` then switches, so new
+   portal links and recap emails use https://portal.cleveraisolutions.co.uk. Links already sent keep working on run.app.

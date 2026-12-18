@@ -26,6 +26,14 @@ export async function buildApp() {
     routerOptions: { ignoreTrailingSlash: true },
   });
 
+  // Backstop to the Firebase Hosting config: through the portal domain, only the portal is reachable.
+  app.addHook("onRequest", async (req, reply) => {
+    if (!config.portalHost) return;
+    const fwd = String(req.headers["x-forwarded-host"] ?? "").split(",")[0]?.trim().toLowerCase();
+    if (fwd !== config.portalHost) return;
+    if (!isPortalPath(req.url)) return reply.code(404).send({ error: "not found" });
+  });
+
   app.addHook("onResponse", async (req, reply) => {
     // Portal links are bearer links: keep only the first 6 characters of the token in logs.
     const path = (req.url.split("?")[0] ?? "").replace(/(\/portal\/)([a-f0-9]{6})[a-f0-9]{58}/, "$1$2…");
@@ -63,4 +71,10 @@ export async function buildApp() {
   }
 
   return app;
+}
+
+/** Paths the portal domain may serve: the portal page, its read-only API and the built assets. */
+export function isPortalPath(url: string): boolean {
+  const path = url.split("?")[0] ?? "";
+  return path === "/portal" || path.startsWith("/portal/") || path.startsWith("/api/portal/") || path.startsWith("/assets/");
 }

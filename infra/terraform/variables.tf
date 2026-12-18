@@ -119,15 +119,27 @@ variable "agent_token_sha256" {
 }
 
 variable "portal_domain" {
-  description = "Serve the client portal on this domain (e.g. portal.cleveraisolutions.co.uk) via a global HTTPS load balancer (~$18/month). Blank = off; portal links use the run.app URL."
+  description = "Serve the client portal on this domain through Firebase Hosting (portal_domain.tf). Blank = off."
   type        = string
-  default     = ""
+  default     = "portal.cleveraisolutions.co.uk"
 }
 
-variable "portal_dns_zone" {
-  description = "Cloud DNS managed zone NAME that holds the portal domain, if its DNS is in this project. Blank = add the A record by hand (see the portal_dns_records output)."
+variable "portal_firebase_ready" {
+  description = "Set by CI (scripts/ci/tf-env.sh): true once the deploy service account has Firebase rights. Gates portal_domain.tf so deploys stay green until then."
+  type        = bool
+  default     = false
+}
+
+variable "portal_domain_live" {
+  description = "Use the portal domain in portal links and recap emails. Turn on only once its DNS records are in and the domain shows HOST_ACTIVE (portal_domain_status output)."
+  type        = bool
+  default     = false
+}
+
+variable "portal_site_id" {
+  description = "Firebase Hosting site ID for the portal (globally unique; also gives https://<id>.web.app)."
   type        = string
-  default     = ""
+  default     = "cleveraisolutions-portal"
 }
 
 variable "company_website" {

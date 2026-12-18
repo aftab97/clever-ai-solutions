@@ -19,6 +19,8 @@ export const config = {
   publicBaseUrl: process.env.PUBLIC_BASE_URL?.replace(/\/$/, "") || null,
   // Host for client portal links. Defaults to PUBLIC_BASE_URL; set it when the portal gets its own domain.
   portalBaseUrl: process.env.PORTAL_BASE_URL?.replace(/\/$/, "") || null,
+  /** Host of the portal domain (Firebase Hosting). Requests arriving through it may only reach the portal. */
+  portalHost: process.env.PORTAL_HOST?.trim().toLowerCase() || null,
   vapiWebhookToken: secret("VAPI_WEBHOOK_TOKEN", 32),
   adminToken: secret("ADMIN_TOKEN", 32),
   // SHA-256 (hex) of the agent token Claude uses for /api/admin and /api/ops. Blank = agent token disabled.

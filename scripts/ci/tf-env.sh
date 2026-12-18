@@ -28,3 +28,15 @@ if [ "$renderer_ready" = "True" ]; then
   renderer_image="$(gcloud run services describe cas-browser --project "$PROJECT_ID" --region "$REGION" --format='value(spec.template.spec.containers[0].image)' 2>/dev/null || true)"
 fi
 echo "TF_VAR_renderer_current_image=$renderer_image"
+
+# Portal domain (portal_domain.tf) needs Firebase rights on the deploy service account, granted by
+# `./scripts/setup.sh bootstrap`. Until then keep it off so deploys stay green.
+token="$(gcloud auth print-access-token 2>/dev/null || true)"
+ready=false
+if [ -n "$token" ]; then
+  granted="$(curl -fsS -X POST -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+    "https://cloudresourcemanager.googleapis.com/v1/projects/$PROJECT_ID:testIamPermissions" \
+    -d '{"permissions":["firebase.projects.update","firebasehosting.sites.create"]}' 2>/dev/null || true)"
+  if echo "$granted" | grep -q firebase.projects.update && echo "$granted" | grep -q firebasehosting.sites.create; then ready=true; fi
+fi
+echo "TF_VAR_portal_firebase_ready=$ready"

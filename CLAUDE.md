@@ -16,6 +16,9 @@ Sales motion: we create a personalised demo for a prospect agency (crawl their s
 - **Client portal** (`/portal/<token>`, docs/portal.md): view-only, link-based, GET-only API, masked callers, no audio.
   Demo links expire 7 days after issue (access only, never data); client-number businesses' links don't.
   Recap email after a demo call with a booked viewing. Disclaimer + sales contact in one place: `packages/shared/src/brand.ts`.
+  Own domain portal.cleveraisolutions.co.uk through **Firebase Hosting** (not a load balancer; Cloud Run domain mapping
+  isn't in europe-west2): `infra/terraform/portal_domain.tf`, gated by CI's `portal_firebase_ready`; links switch with
+  `portal_domain_live`. DNS is at Squarespace, added by hand from the `portal_dns_records` output (docs/portal.md).
 - **Do NOT delete agency/business data** when a number is reassigned, expires or is removed. No automatic "purge expired demos" endpoint (explicitly declined for now). Manual purge of caller data exists in the admin UI and requires typing the business name.
 - **Voice**: Vapi with transient assistants via `assistant-request` webhook. Telephony: Twilio numbers imported into Vapi (REST, no SDK).
 - **LLMs via Vercel AI SDK v7**, selectable per task from dropdowns in the admin UI (stored in `app_settings`, business-level override for the agent model). Defaults chosen for cost: extraction `gpt-6-luna`; embeddings OpenAI `text-embedding-3-small` at 1536 dims. No local embeddings.
