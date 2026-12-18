@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { portalRoutes } from "./portal/routes";
 import { resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
 import { db } from "@cas/db";
@@ -26,7 +27,8 @@ export async function buildApp() {
   });
 
   app.addHook("onResponse", async (req, reply) => {
-    const path = req.url.split("?")[0] ?? "";
+    // Portal links are bearer links: keep only the first 6 characters of the token in logs.
+    const path = (req.url.split("?")[0] ?? "").replace(/(\/portal\/)([a-f0-9]{6})[a-f0-9]{58}/, "$1$2…");
     if (reply.statusCode < 400 || path.startsWith("/api/ops")) return;
     const level = reply.statusCode >= 500 ? "error" : "warn";
     req.log[level]({ event: "http", method: req.method, path, status: reply.statusCode, ms: Math.round(reply.elapsedTime) }, `${req.method} ${path} → ${reply.statusCode}`);
@@ -43,13 +45,19 @@ export async function buildApp() {
   await app.register(vapiRoutes);
   await app.register(adminRoutes, { prefix: "/api/admin" });
   await app.register(opsRoutes, { prefix: "/api/ops" });
+  await app.register(portalRoutes, { prefix: "/api/portal" });
 
   // Serve the built admin UI from the same service (one Cloud Run service for everything).
   const adminDist = config.adminDist ? resolve(config.adminDist) : resolve(process.cwd(), "../admin/dist");
   if (existsSync(adminDist)) {
     await app.register(fastifyStatic, { root: adminDist });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && !req.url.startsWith("/api/") && !req.url.startsWith("/vapi/")) return reply.sendFile("index.html");
+      if (req.method !== "GET" || req.url.startsWith("/api/") || req.url.startsWith("/vapi/")) return reply.code(404).send({ error: "not found" });
+      // The client portal is its own bundle (no admin code); never indexed, never cached.
+      if (req.url === "/portal" || req.url.startsWith("/portal/")) {
+        return reply.header("X-Robots-Tag", "noindex, nofollow").header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").sendFile("portal.html");
+      }
+      return reply.sendFile("index.html");
       return reply.code(404).send({ error: "not found" });
     });
   }

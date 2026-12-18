@@ -10,6 +10,7 @@ import { api, formatDate, relativeTime } from "../../lib/api";
 import { numberPurpose } from "../../lib/status";
 import { ModelPicker } from "../SettingsPage";
 import { RunSlideout } from "./PipelineTab";
+import { PortalLinkCard } from "./PortalLinkCard";
 import { SpendCard } from "./SpendCard";
 
 type ViewingSchedule = Partial<Record<WeekdayKey, string[]>>;
@@ -228,6 +229,7 @@ export function OverviewTab({ business, vertical }: { business: Business; vertic
       </div>
 
       <div className="space-y-6">
+        <PortalLinkCard business={business} />
         <SpendCard business={business} />
         <Card>
           <CardHeader title="Phone numbers" actions={<Button size="sm" variant="outline" icon={<Phone className="h-4 w-4" />} isLoading={provision.isPending} onClick={() => provision.mutate()}>Provision</Button>} />

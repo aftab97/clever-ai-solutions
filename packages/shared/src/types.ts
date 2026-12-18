@@ -31,6 +31,10 @@ export interface Business {
   demo_expires_at: string | null;
   /** Voice spend cap (USD) for demo lines, counted from the current demo number's assignment. Null = no cap. Postgres numeric arrives as a string. */
   voice_cap_usd: string | number | null;
+  /** Read-only client portal link token (/portal/<token>). Admin only; never sent to the portal itself. */
+  portal_token?: string;
+  portal_issued_at?: string;
+  portal_expires_at?: string;
   created_at: string;
   updated_at: string;
 }

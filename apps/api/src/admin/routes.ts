@@ -1,8 +1,10 @@
 // Admin API for the internal console. Bearer ADMIN_TOKEN on every route.
+import { portalLink } from "../portal/link";
+import { checklistStatus } from "../checklist";
 import { testEmail } from "../email-templates";
 import { bearerAllowed } from "../auth";
 import {
-  addPhoneNumber, approvedTopicCounts, purgeCallerData, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
+  addPhoneNumber, purgeCallerData, regeneratePortalToken, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
   deletePhoneNumber, getBusiness, getCoreActivity, getDocument, getRun, getSetting, lettings, listBusinesses,
   listChunks, listDocuments, listDraftIds, listExtracted, listPhoneNumbers, listRuns, listSteps, searchChunks,
   setSetting, updateBusiness, updateDocument, businessSpend, getSpendLimits, LIMITS_SETTING_KEY, type SpendLimits,
@@ -39,35 +41,6 @@ async function businessOr404(id: string): Promise<Business> {
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
 
-async function checklistStatus(b: Business): Promise<ChecklistStatus[]> {
-  const demo = isDemoBusiness(b, config.publicDemoSlug);
-  const topics = await approvedTopicCounts(b.id);
-  const listings = b.vertical === "letting_agent" ? await lettings.countAvailable(b.id) : 0;
-  const customKeys = new Set(b.custom_items.map((i) => i.key));
-  return checklistFor(b.vertical, b.custom_items).map((item) => {
-    let complete = false;
-    let detail = "";
-    if (item.kind === "profile") {
-      const v = (b as unknown as Record<string, unknown>)[item.target ?? item.key];
-      complete = Array.isArray(v) ? v.length > 0 : v && typeof v === "object" ? Object.values(v).some(Boolean) : !!v;
-      detail = complete ? "Set on the profile" : "Missing from the profile";
-    } else if (item.kind === "setting") {
-      const v = b.settings[item.target ?? item.key];
-      complete = !!v && (typeof v !== "object" || Object.values(v as object).some((x) => (Array.isArray(x) ? x.length > 0 : !!x)));
-      detail = complete ? "Configured" : "Not configured";
-      if (!complete && demo && item.target === "viewing_schedule") detail = "Not set: demo uses Mon–Fri, 9am–5pm";
-    } else if (item.kind === "structured") {
-      complete = listings > 0;
-      detail = `${listings} available`;
-    } else {
-      const n = topics.get(item.key) ?? 0;
-      complete = n > 0;
-      detail = n ? `${n} approved document${n === 1 ? "" : "s"}` : "No approved documents";
-    }
-    const optionalForDemo = item.required && !item.demoRequired;
-    return { ...item, required: demo ? item.required && !!item.demoRequired : item.required, complete, detail, custom: customKeys.has(item.key), optionalForDemo };
-  });
-}
 
 export async function adminRoutes(app: FastifyInstance) {
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -166,6 +139,14 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get<{ Params: Params }>("/businesses/:id/spend", async (req) => {
     await businessOr404(req.params.id);
     return businessSpend(req.params.id);
+  });
+
+  app.get<{ Params: Params }>("/businesses/:id/portal", async (req) => portalLink(await businessOr404(req.params.id), baseUrl(req)));
+  /** New portal link: the old one stops working at once; demo links get a fresh 7 days. */
+  app.post<{ Params: Params }>("/businesses/:id/portal/regenerate", async (req) => {
+    const b = await regeneratePortalToken(req.params.id);
+    if (!b) throw new HttpError(404, "Business not found");
+    return portalLink(b, baseUrl(req));
   });
 
   app.get<{ Params: Params }>("/businesses/:id/checklist", async (req) => checklistStatus(await businessOr404(req.params.id)));

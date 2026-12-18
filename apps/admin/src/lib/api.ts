@@ -44,17 +44,5 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   return data as T;
 }
 
-export const formatDate = (v?: string | null) => (v ? new Date(v).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "—");
-export const formatDay = (v?: string | null) => (v ? new Date(v).toLocaleDateString("en-GB", { dateStyle: "medium" }) : "—");
-
-export function relativeTime(v?: string | null): string {
-  if (!v) return "—";
-  const mins = Math.floor((Date.now() - new Date(v).getTime()) / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return formatDay(v);
-}
-
-export const gbp = (n: number) => `£${n.toLocaleString("en-GB")}`;
+// Formatting helpers live in format.ts (shared with the client portal); re-exported for existing imports.
+export { formatDate, formatDay, relativeTime, gbp } from "./format";

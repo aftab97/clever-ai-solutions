@@ -3,9 +3,10 @@ import { useState } from "react";
 import type { Business, CallRecord, CoreActivity, VerticalDefinition } from "@cas/shared/browser";
 import { Badge, EmptyState, Slideout, Stat, Table, TableSkeleton, TabBar, TBody, TD, THead, TR } from "../../components/ui";
 import { api, formatDate } from "../../lib/api";
+import { duration } from "../../lib/format";
 import { CallDetail } from "./CallDetail";
 
-const duration = (s: number | null) => (s == null ? "—" : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`);
+
 
 export function ActivityTab({ business, vertical }: { business: Business; vertical?: VerticalDefinition }) {
   const q = useQuery({ queryKey: ["activity", business.id], queryFn: () => api<CoreActivity>(`/businesses/${business.id}/activity`), refetchInterval: 15000 });
