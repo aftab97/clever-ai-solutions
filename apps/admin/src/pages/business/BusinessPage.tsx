@@ -41,8 +41,8 @@ export function BusinessPage() {
     subtitle: b ? [vertical?.label, b.branch_name, b.website].filter(Boolean).join(" · ") : undefined,
   }, [b?.id, b?.name, b?.status, vertical?.label, b?.branch_name, b?.website]);
 
-  if (business.isLoading) return <div className="p-6"><TableSkeleton /></div>;
-  if (business.error || !b) return <div className="p-6"><Alert tone="red">{(business.error as Error)?.message ?? "Not found"}</Alert></div>;
+  if (business.isLoading) return <div className="p-4 sm:p-6"><TableSkeleton /></div>;
+  if (business.error || !b) return <div className="p-4 sm:p-6"><Alert tone="red">{(business.error as Error)?.message ?? "Not found"}</Alert></div>;
 
   const tabs = [
     { id: "overview", label: "Overview" },
@@ -60,10 +60,10 @@ export function BusinessPage() {
 
   return (
     <div className="flex flex-col min-h-full">
-      <div className="bg-white px-6">
+      <div className="bg-white px-2 sm:px-6">
         <TabBar tabs={tabs} active={tab} onChange={(t) => navigate(`/businesses/${id}/${t}`)} />
       </div>
-      <div className="p-6 flex-1">
+      <div className="p-4 sm:p-6 flex-1">
         {tab === "overview" && <OverviewTab business={b} vertical={vertical} />}
         {tab === "checklist" && <ChecklistTab business={b} />}
         {tab === "pipeline" && <PipelineTab business={b} />}

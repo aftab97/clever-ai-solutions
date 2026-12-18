@@ -117,7 +117,7 @@ function DocumentSlideout({ docId, topics, onClose }: { docId: string | null; to
   const s = d ? docStatus(d.status) : null;
 
   return (
-    <Slideout open={!!docId} onClose={() => { setDraft(null); onClose(); }} title={d?.title ?? "Document"} width="max-w-3xl"
+    <Slideout open={!!docId} onClose={() => { setDraft(null); onClose(); }} title={d?.title ?? "Document"} width="sm:max-w-3xl"
       subtitle={d && <span className="flex items-center gap-2 mt-0.5">{s && <Badge tone={s.tone}>{s.label}</Badge>}{d.source_url && <a href={d.source_url} target="_blank" rel="noreferrer" className="text-primary-600 hover:text-primary-900 truncate">{d.source_url}</a>}</span>}
       banner={d?.status === "approved" ? "Editing the content sends this document back to draft until it's approved again." : undefined}>
       {!editing ? <TableSkeleton /> : (

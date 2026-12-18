@@ -82,7 +82,7 @@ export function CallView({ call, media }: { call: CallViewData; media?: ReactNod
   ];
   return (
     <div className="space-y-5">
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-3">
         {facts.map(([k, v]) => (
           <div key={k} className="rounded-lg border border-gray-200 bg-white px-3 py-2">
             <dt className="text-[11px] font-medium uppercase tracking-wider text-gray-400">{k}</dt>

@@ -118,7 +118,7 @@ export function RunSlideout({ runId, onClose }: { runId: string | null; onClose:
   const s = run ? runStatus(run.status) : null;
 
   return (
-    <Slideout open={!!runId} onClose={onClose} width="max-w-4xl"
+    <Slideout open={!!runId} onClose={onClose} width="sm:max-w-4xl"
       title={run ? RUN_KIND_LABELS[run.kind] ?? run.kind : "Run"}
       subtitle={run && (
         <span className="flex items-center gap-2 mt-0.5">

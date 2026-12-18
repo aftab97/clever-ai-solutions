@@ -10,10 +10,10 @@ import { api, duration, formatTime, usd } from "../../lib/api";
 import { CallSlideout } from "../../pages/business/CallSlideout";
 
 export const RANGES = [
-  { id: "24h", label: "24 hours", hours: 24 },
-  { id: "7d", label: "7 days", hours: 24 * 7 },
-  { id: "30d", label: "30 days", hours: 24 * 30 },
-  { id: "demo", label: "Since demo started", hours: null },
+  { id: "24h", label: "24 hours", short: "24h", hours: 24 },
+  { id: "7d", label: "7 days", short: "7d", hours: 24 * 7 },
+  { id: "30d", label: "30 days", short: "30d", hours: 24 * 30 },
+  { id: "demo", label: "Since demo started", short: "Demo", hours: null },
 ] as const;
 export type RangeId = (typeof RANGES)[number]["id"];
 
@@ -166,15 +166,16 @@ export function SpendTimeline({ business, businessName, range, onRange, demoLabe
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         {toolbar}
-        <div className="inline-flex rounded-lg border border-gray-200 bg-white p-1" role="group" aria-label="Time range">
+        <div className="flex w-full rounded-lg border border-gray-200 bg-white p-1 sm:inline-flex sm:w-auto" role="group" aria-label="Time range">
           {RANGES.map((r) => {
             const disabled = r.id === "demo" && all;
             return (
               <button key={r.id} type="button" disabled={disabled} onClick={() => onRange(r.id)} aria-pressed={range === r.id}
                 title={disabled ? "Pick a business to see its demo period" : undefined}
-                className={`min-h-[36px] rounded-md px-3 text-sm font-medium transition-colors ${
+                className={`min-h-[40px] flex-1 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors sm:min-h-[36px] sm:flex-none ${
                   range === r.id ? "bg-primary-600 text-white" : "text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent"}`}>
-                {r.id === "demo" && demoLabel ? demoLabel : r.label}
+                <span className="sm:hidden">{r.id === "demo" && demoLabel ? demoLabel : r.short}</span>
+                <span className="hidden sm:inline">{r.id === "demo" && demoLabel ? demoLabel : r.label}</span>
               </button>
             );
           })}

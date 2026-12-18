@@ -1,6 +1,6 @@
 // Call events (what happened during a call) and the spend timeline. See migrations/006_call_events.sql.
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { CallEvent, CallEventKind, CallEventsResponse, CallRecord, SpendPoint, SpendTimeline } from "@cas/shared";
+import { spokenLondon, type CallEvent, type CallEventKind, type CallEventsResponse, type CallRecord, type SpendPoint, type SpendTimeline } from "@cas/shared";
 import { db } from "./client";
 import { businessSpend } from "./limits";
 
@@ -102,7 +102,7 @@ export async function callEvents(callId: string): Promise<CallEventsResponse | n
   ]);
   const events: CallEvent[] = [
     { at: iso(start), kind: "call_start", label: "Call started", detail: call.customer_number ? `From ${call.customer_number}` : null, ok: null },
-    ...viewings.map((v) => ({ at: iso(v.created_at), kind: "booking" as const, label: "Viewing booked", detail: `${v.full_name} · ${v.address ?? ""} · ${iso(v.slot_start)}`, ok: true })),
+    ...viewings.map((v) => ({ at: iso(v.created_at), kind: "booking" as const, label: "Viewing booked", detail: `${v.full_name} · ${v.address ?? ""} · for ${spokenLondon(new Date(v.slot_start))}`, ok: true })),
     ...tickets.map((t) => ({ at: iso(t.created_at), kind: "repair" as const, label: `Repair ${t.ref} logged`, detail: `${t.category}: ${clip(t.description, 160)}`, ok: true })),
     ...leads.map((l) => ({ at: iso(l.created_at), kind: "lead" as const, label: `${l.kind} lead captured`, detail: l.summary, ok: true })),
     ...messages.map((m) => ({ at: iso(m.created_at), kind: "message" as const, label: `Message for ${m.for_team}`, detail: clip(m.message, 200), ok: true })),
