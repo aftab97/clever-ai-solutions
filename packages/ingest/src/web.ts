@@ -64,12 +64,18 @@ export async function discoverUrls(
 
   const allowed = [...found].filter((u) => !disallow.some((p) => new URL(u).pathname.startsWith(p)));
   const ranked = rankUrls(allowed, start);
+  // Property pages rank first but have their own budget in the runner: cap them here, never the info pages.
+  // A sitemap with hundreds of property URLs used to push about/fees/contact pages past the cut-off, leaving
+  // the knowledge base empty (Bolton Properties, 18 Dec 2026).
+  const capped = capCandidates(ranked);
   // The runner keeps separate budgets for info pages, listing pages and property pages, and skips dead
   // links without counting them, so hand it a generous candidate list rather than exactly maxPages.
-  return { urls: ranked.slice(0, Math.max(maxPages * 6, 150)), fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
+  return { urls: capped, fromSitemap, blocked: found.size - allowed.length, startPageVia: page.ok ? page.via : "http" };
 }
 
 const MAX_CHILD_SITEMAPS = 6;
+const MAX_OTHER_CANDIDATES = 150; // info and results pages handed to the runner
+const MAX_DETAIL_CANDIDATES = 60; // property pages from the sitemap (many are dead links)
 
 /** Page URLs from /sitemap.xml, following a sitemap index into its child sitemaps (WordPress, Yoast, Rank Math). */
 export async function sitemapUrls(origin: string): Promise<string[]> {
@@ -92,6 +98,15 @@ export async function sitemapUrls(origin: string): Promise<string[]> {
     for (const u of locs(root)) out.push(normaliseUrl(u));
   }
   return out;
+}
+
+/** Ranked candidates with property pages capped separately, so they can never push info pages out. Order kept. */
+export function capCandidates(ranked: string[], other = MAX_OTHER_CANDIDATES, detail = MAX_DETAIL_CANDIDATES): string[] {
+  let o = 0, d = 0;
+  return ranked.filter((u) => {
+    const x = new URL(u);
+    return isListingDetailPath(x.pathname + x.search) ? d++ < detail : o++ < other;
+  });
 }
 
 // Crawl the pages that matter first: the start page, listings, then key info; careers and blogs last.
@@ -117,7 +132,7 @@ export function isJunkPage(url: string): boolean {
 export const isSeoAreaPage = (url: string) => SEO_AREA_PAGE.test(new URL(url).pathname);
 
 /** A further page of the same listing results: ?page=2, /page/2, &pg=3, &start=20, /p2. */
-const PAGE_PARAM = /^(page|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i;
+const PAGE_PARAM = /^(page|paged|pg|p|pagenum|pageno|page_?number|currentpage|start|offset|from)$/i; // paged: WordPress / Property Hive
 export function isPaginationOf(candidate: string, indexUrl: string): boolean {
   let a: URL, b: URL;
   try { a = new URL(candidate); b = new URL(indexUrl); } catch { return false; }

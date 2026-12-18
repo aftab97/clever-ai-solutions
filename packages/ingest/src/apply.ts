@@ -69,6 +69,18 @@ async function sameProperty(businessId: string, address: string, type: ListingTy
   return null;
 }
 
+const HOUSE_NUMBER = /\b\d+[a-z]?\b/i;
+const withoutPostcode = (a: string) => a.replace(/\b[a-z]{1,2}\d[a-z\d]?\s*\d[a-z]{2}\b/gi, " ").replace(/\b[a-z]{1,2}\d{1,2}[a-z]?\b/gi, " ");
+
+/** False when two street-level addresses (no house or flat number) carry different bedrooms or prices. */
+export function sameStreetLevelListing(p: Pick<Property, "address" | "bedrooms" | "rent_pcm" | "price" | "listing_type">, address: string, bedrooms: number, price: number): boolean {
+  const numbered = HOUSE_NUMBER.test(withoutPostcode(address)) || HOUSE_NUMBER.test(withoutPostcode(p.address));
+  if (numbered) return true;
+  const theirs = (p.listing_type === "sale" ? p.price : p.rent_pcm) ?? null;
+  if (p.bedrooms !== bedrooms) return false;
+  return theirs === null || !Number.isFinite(price) || Math.abs(theirs - price) <= Math.max(theirs, price) * 0.02;
+}
+
 async function applyListing(businessId: string, d: Record<string, unknown>, sourceUrl: string | null): Promise<string> {
   const address = String(d.address ?? "").trim();
   const bedrooms = Number(d.bedrooms);
@@ -85,7 +97,10 @@ async function applyListing(businessId: string, d: Record<string, unknown>, sour
   // ("Spectrum, Block 1, Blackfriars Road, Salford" vs "…, Salford, M3 7BJ"): update it rather than add a twin.
   // A flat to let and the same flat for sale are separate listings.
   const sameType = (p: Property | null) => (p && (p.listing_type ?? "rent") === type ? p : null);
-  const existing = sameType(await lettings.findByAddress(businessId, address)) ?? (await sameProperty(businessId, address, type));
+  const found = sameType(await lettings.findByAddress(businessId, address)) ?? (await sameProperty(businessId, address, type));
+  // Street-only addresses ("Reed Close, Farnworth") are shared by several flats: only treat it as the same listing
+  // when bedrooms and price agree too. Otherwise six different flats on one street became one listing.
+  const existing = found && !sameStreetLevelListing(found, address, bedrooms, type === "sale" ? price : rent) ? null : found;
   const ref =
     existing?.ref ||
     (typeof d.ref === "string" && d.ref.trim()) ||

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { addressWords, sameListing } from "@cas/db";
 import { cleanListings, extractionWindows, monthlyRent } from "../src/extract";
 import { pageKind } from "../src/runner";
-import { decodeCfEmail, isJunkPage, isPaginationOf, isSeoAreaPage, needsBrowser, parseHtml } from "../src/web";
+import { capCandidates, decodeCfEmail, isJunkPage, isPaginationOf, isSeoAreaPage, needsBrowser, parseHtml } from "../src/web";
 
 // Prices, beds and status badges are short loose text; they used to be thrown away (< 30 chars).
 const card = `<html><head><title>To let</title></head><body><main>
@@ -99,3 +99,21 @@ assert.equal(sameListing({ address: "Salford Quays" }, { address: "Salford Quays
 // Two barns at one postcode: not merged.
 assert.equal(sameListing({ address: "The Shippon, Moss Lane, BL9 6AA", bedrooms: 3 }, { address: "The Old Barn, Moss Lane, BL9 6AA", bedrooms: 3 }), false);
 console.log("✓ the same property from a results card and its own page is one record; neighbours aren't merged");
+
+// Follow-up from the first crawls with the new crawler (Bolton, 18 Dec 2026).
+assert.equal(isPaginationOf("https://x.co.uk/list-search-results/?paged=2&instruction_type=letting", "https://x.co.uk/list-search-results/?instruction_type=letting"), true);
+console.log("✓ WordPress/Property Hive ?paged=N pagination is followed");
+
+const { sameStreetLevelListing } = await import("../src/apply");
+const reed = { address: "Reed Close Farnworth, Bolton", bedrooms: 2, rent_pcm: 650, price: null, listing_type: "rent" as const };
+assert.equal(sameStreetLevelListing(reed, "Reed Close Farnworth, Bolton", 2, 650), true);   // same flat seen twice
+assert.equal(sameStreetLevelListing(reed, "Reed Close Farnworth, Bolton", 1, 725), false);  // another flat on the street
+assert.equal(sameStreetLevelListing(reed, "Reed Close Farnworth, Bolton", 2, 850), false);
+assert.equal(sameStreetLevelListing({ ...reed, address: "12 Reed Close, Farnworth" }, "12 Reed Close, Farnworth, BL4 7AB", 3, 900), true); // numbered: address decides
+console.log("✓ street-only addresses merge only when bedrooms and price agree");
+
+const many = [...Array.from({ length: 400 }, (_, i) => `https://x.co.uk/property/${i}-some-street`), "https://x.co.uk/about-us", "https://x.co.uk/landlords", "https://x.co.uk/contact-us"];
+const capped = capCandidates(many);
+assert.ok(capped.includes("https://x.co.uk/about-us") && capped.includes("https://x.co.uk/landlords"));
+assert.equal(capped.filter((u) => u.includes("/property/")).length, 60);
+console.log("✓ hundreds of sitemap property pages no longer push the info pages out of the crawl");
