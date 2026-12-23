@@ -1,5 +1,6 @@
 import type { Business, BusinessInput, PhoneNumber, PhoneNumberPurpose } from "@cas/shared";
 import { db } from "./client";
+import { INACTIVE_DAYS } from "@cas/shared";
 
 const json = (value: unknown) => db().json(value as Parameters<ReturnType<typeof db>["json"]>[0]);
 
@@ -162,7 +163,7 @@ export async function recordNumberCall(calledNumber: string | null, vapiPhoneNum
        or (${vapiPhoneNumberId}::text is not null and vapi_phone_number_id = ${vapiPhoneNumberId})`;
 }
 
-export const INACTIVE_DAYS = 7;
+export { INACTIVE_DAYS };
 
 /**
  * Claim a number for a business, atomically. Preference order:

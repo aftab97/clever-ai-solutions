@@ -22,6 +22,9 @@ export const DEMO_DISCLAIMER =
 /** How long a demo business's portal link works after it's issued. Client businesses' links don't expire. */
 /** How long a new demo runs: its number, calls and portal link share this one end date. */
 export const DEMO_DAYS = 14;
+/** A demo number nobody has called for this many days can be reclaimed for a new demo. Matches DEMO_DAYS so a number
+ * isn't taken while its demo is still running. */
+export const INACTIVE_DAYS = 14;
 /** Days added by the "Extend" button (same link, demo and number move together). */
 export const DEMO_EXTEND_DAYS = 14;
 

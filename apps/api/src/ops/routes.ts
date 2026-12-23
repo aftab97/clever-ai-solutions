@@ -1,5 +1,5 @@
 // /api/ops: read-only diagnostics across the whole call path (Cloud Run logs, Vapi, Twilio, DB).
-// Public when OPS_PUBLIC=true (so Claude can read it from the chat), otherwise Bearer ADMIN_TOKEN.
+// Private by default (Terraform ops_public = false): Bearer ADMIN_TOKEN or Claude's agent token. OPS_PUBLIC=true opens it.
 // Output is redacted (see redact.ts): no transcripts, no caller numbers, no secrets.
 import { bearerAllowed } from "../auth";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
