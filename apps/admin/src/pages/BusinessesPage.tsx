@@ -133,7 +133,7 @@ function CreateBusinessModal({ open, onClose, verticals, onCreated }: {
                 {verticals.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
               </Select>
             </FormField>
-            <FormField label="Status" htmlFor="status" hint={form.status === "demo" ? "Demo runs for 7 days, then the number can be reused." : undefined}>
+            <FormField label="Status" htmlFor="status" hint={form.status === "demo" ? "Demo runs for 14 days (number and portal link together), then the number can be reused." : undefined}>
               <Select id="status" value={form.status} onChange={(e) => set("status", e.target.value)}>
                 <option value="demo">Demo (prospect)</option>
                 <option value="active">Active (paying client)</option>

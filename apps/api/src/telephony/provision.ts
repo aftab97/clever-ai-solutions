@@ -2,10 +2,11 @@
 // Runs as a "provision" pipeline run so each step's status, errors and retries show in the admin UI.
 import {
   addStep, claimFreeNumber, createRun, getBusiness, listPhoneNumbers, numbersForBusiness, setVapiPhoneNumberId,
-  upsertSyncedNumber,
+  updateBusiness, upsertSyncedNumber,
 } from "@cas/db";
 import { PipelineError, runInBackground, runStep, type StepResult } from "@cas/ingest";
 import type { PipelineRun, PipelineStep } from "@cas/shared";
+import { DEMO_DAYS } from "@cas/shared";
 import { config } from "../config";
 
 const twilioAuth = () =>
@@ -137,11 +138,18 @@ async function assignStep(runId: string, businessId: string, existing?: Pipeline
     if (existing.length) return { status: "skipped", output: { reason: "Business already has a number", numbers: existing.map((n) => n.number) } };
 
     const isDemo = business.status === "demo";
-    const expiresAt = isDemo ? (business.demo_expires_at ?? new Date(Date.now() + 7 * 86400_000).toISOString()) : null;
+    // The demo's 14 days start when it gets its number (that's when it can take calls and its dashboard link appears).
+    // Never shortens a date someone already set further out.
+    const fresh = Date.now() + DEMO_DAYS * 86400_000;
+    const expiresAt = isDemo
+      ? new Date(Math.max(fresh, business.demo_expires_at ? new Date(business.demo_expires_at).getTime() : 0)).toISOString()
+      : null;
     const claimed = await claimFreeNumber(businessId, isDemo ? "demo" : "client", expiresAt);
     if (!claimed) {
       throw new PipelineError("pool_empty", "No free numbers: none unused, expired or inactive for 7+ days. Buy a number (Numbers → Buy UK number), then retry this step.", true);
     }
+    // One end date per demo: the business's demo date (calls, dashboard) matches the number's.
+    if (isDemo && expiresAt) await updateBusiness(businessId, { demo_expires_at: expiresAt });
     return {
       output: {
         number: claimed.number, purpose: claimed.purpose, expiresAt, picked: claimed.reason,

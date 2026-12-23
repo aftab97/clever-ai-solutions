@@ -1,6 +1,6 @@
 // Portal links. PUBLIC_BASE_URL (Terraform public_base_url) decides the host, so moving to
 // portal.cleveraisolutions.co.uk later is one setting.
-import { portalExpiry } from "@cas/db";
+import { portalAvailable, portalExpiry } from "@cas/db";
 import type { Business } from "@cas/shared";
 import { config } from "../config";
 
@@ -12,7 +12,8 @@ export function portalUrl(token: string, fallbackBase?: string): string {
 }
 
 export async function portalLink(b: Business, fallbackBase?: string): Promise<PortalLink | null> {
-  if (!b.portal_token) return null;
+  // No number, no dashboard: the link only appears once a number is assigned.
+  if (!b.portal_token || !(await portalAvailable(b.id))) return null;
   return {
     url: portalUrl(b.portal_token, fallbackBase),
     issuedAt: b.portal_issued_at ? new Date(b.portal_issued_at).toISOString() : null,
