@@ -219,9 +219,15 @@ export async function adminRoutes(app: FastifyInstance) {
     if (req.body.business_id) await businessOr404(req.body.business_id);
     const purpose = req.body.purpose;
     if (purpose && !["client", "demo", "public_demo"].includes(purpose)) throw new HttpError(400, "purpose must be client, demo or public_demo");
-    const n = await assignPhoneNumber(decodeURIComponent(req.params.number), req.body.business_id, req.body.expires_at ?? null, purpose);
+    const target = req.body.business_id ? await businessOr404(req.body.business_id) : null;
+    // A demo line on a demo business: one end date for the demo, its number and its dashboard link. The chosen
+    // length wins; with none given, the demo runs DEMO_DAYS from now.
+    const isDemoLine = (purpose ?? "demo") === "demo" && target?.status === "demo";
+    const expiresAt = isDemoLine ? (req.body.expires_at ?? new Date(Date.now() + DEMO_DAYS * 86400_000).toISOString()) : (req.body.expires_at ?? null);
+    const n = await assignPhoneNumber(decodeURIComponent(req.params.number), req.body.business_id, expiresAt, purpose);
     if (!n) throw new HttpError(404, "Number not found");
-    return n;
+    if (isDemoLine && target) await updateBusiness(target.id, { demo_expires_at: expiresAt });
+    return (await listPhoneNumbers()).find((p) => p.number === n.number) ?? n;
   });
 
   /** Provision run: sync Twilio numbers, register them with Vapi, and optionally assign one to the business. */

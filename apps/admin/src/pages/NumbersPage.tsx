@@ -3,6 +3,7 @@ import { Phone, Plus, RefreshCw, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { Business, PhoneNumber, PipelineRun } from "@cas/shared/browser";
+import { DEMO_DAYS } from "@cas/shared/browser";
 import {
   Alert, Badge, Button, EmptyState, FormField, Input, LinkButton, Modal, ModalContent, ModalFooter, Select, Stat, Table, TableSkeleton,
   TBody, TD, THead, TR,
@@ -202,7 +203,7 @@ function BuyNumberModal({ open, onClose }: { open: boolean; onClose: () => void 
 function AssignModal({ number, businesses, onClose }: { number: PhoneNumber | null; businesses: Business[]; onClose: () => void }) {
   const qc = useQueryClient();
   const [businessId, setBusinessId] = useState("");
-  const [days, setDays] = useState("7");
+  const [days, setDays] = useState(String(DEMO_DAYS));
   const [purpose, setPurpose] = useState<"" | "client" | "demo" | "public_demo">("");
   const target = businesses.find((b) => b.id === businessId);
   // Default from the business: demos get a demo line, everyone else a client line.
@@ -239,7 +240,7 @@ function AssignModal({ number, businesses, onClose }: { number: PhoneNumber | nu
             </Select>
           </FormField>
           {effectivePurpose === "demo" && (
-            <FormField label="Demo length (days)" htmlFor="days"><Input id="days" type="number" min={1} max={60} value={days} onChange={(e) => setDays(e.target.value)} /></FormField>
+            <FormField label="Demo length (days)" htmlFor="days" hint="From today. The demo, this number and the client dashboard link all end on the same date."><Input id="days" type="number" min={1} max={60} value={days} onChange={(e) => setDays(e.target.value)} /></FormField>
           )}
         </ModalContent>
         <ModalFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" isLoading={assign.isPending}>Assign</Button></ModalFooter>

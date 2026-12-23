@@ -27,6 +27,23 @@ try {
   assert.ok(adminLink.body === "" || adminLink.body === "null", "admin shows no link before a number is assigned");
   assert.equal((await app.inject({ method: "POST", url: `/api/admin/businesses/${b.id}/portal/extend`, headers: { authorization: `Bearer ${"a".repeat(40)}` }, payload: {} })).statusCode, 400, "nothing to extend without a demo number");
 
+  // Manual assign from the Numbers page: the demo's date follows the chosen length, number and link with it.
+  const MANUAL = `+4421${String(Date.now()).slice(-8)}`;
+  await addPhoneNumber({ number: MANUAL, purpose: "demo" });
+  const auth = { authorization: `Bearer ${"a".repeat(40)}` };
+  const chosen = new Date(Date.now() + 3 * 86400_000).toISOString();
+  const manual = await app.inject({ method: "POST", url: `/api/admin/phone-numbers/${encodeURIComponent(MANUAL)}/assign`, headers: auth, payload: { business_id: b.id, purpose: "demo", expires_at: chosen } });
+  assert.equal(manual.statusCode, 200);
+  assert.equal(new Date((await getBusiness(b.id))!.demo_expires_at!).toISOString(), chosen, "manual assign sets the demo's date");
+  const viaManual = await resolvePortalToken(token);
+  assert.ok(viaManual.ok && viaManual.expiresAt === chosen, "link appears with the same date");
+  // No length given: DEMO_DAYS (14) from now.
+  await app.inject({ method: "POST", url: `/api/admin/phone-numbers/${encodeURIComponent(MANUAL)}/assign`, headers: auth, payload: { business_id: b.id, purpose: "demo" } });
+  const mdays = (new Date((await getBusiness(b.id))!.demo_expires_at!).getTime() - Date.now()) / 86400_000;
+  assert.ok(mdays > 13.9 && mdays <= 14, "14 days by default");
+  await sql`update phone_numbers set business_id = null where number = ${MANUAL}`;
+  assert.equal((await resolvePortalToken(token)).ok, false, "unassigned again: no link");
+
   // Assign a demo number: the link appears and ends when the demo ends.
   const DEMO = `+4420${String(Date.now()).slice(-8)}`;
   await addPhoneNumber({ number: DEMO, purpose: "demo" });
