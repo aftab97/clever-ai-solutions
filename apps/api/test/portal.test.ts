@@ -20,6 +20,22 @@ try {
   const token = (await getBusiness(b.id))!.portal_token!;
   assert.match(token, /^[a-f0-9]{64}$/, "every new business gets an unguessable portal token");
 
+  // No number yet: no working link, and the admin shows none.
+  assert.equal((await get(`/api/portal/${token}`)).statusCode, 410, "no number, no dashboard");
+  const adminLink = await app.inject({ method: "GET", url: `/api/admin/businesses/${b.id}/portal`, headers: { authorization: `Bearer ${"a".repeat(40)}` } });
+  assert.equal(adminLink.statusCode, 200);
+  assert.ok(adminLink.body === "" || adminLink.body === "null", "admin shows no link before a number is assigned");
+  assert.equal((await app.inject({ method: "POST", url: `/api/admin/businesses/${b.id}/portal/extend`, headers: { authorization: `Bearer ${"a".repeat(40)}` }, payload: {} })).statusCode, 400, "nothing to extend without a demo number");
+
+  // Assign a demo number: the link appears and ends when the demo ends.
+  const DEMO = `+4420${String(Date.now()).slice(-8)}`;
+  await addPhoneNumber({ number: DEMO, purpose: "demo" });
+  await assignPhoneNumber(DEMO, b.id, null, "demo");
+  const later = new Date(Date.now() + 14 * 86400_000).toISOString();
+  await updateBusiness(b.id, { demo_expires_at: later });
+  const [num] = await sql`select expires_at from phone_numbers where number = ${DEMO}`;
+  assert.equal(new Date(num!.expires_at).toISOString(), later, "setting the demo date moves the number's end date too");
+
   // A call with a recording and cost: the portal shows neither, and masks the caller.
   await sql`insert into calls (id, business_id, customer_number, summary, transcript, recording_url, cost_usd, started_at, duration_seconds)
     values (${`${tag}-call`}, ${b.id}, '+447700900123', 'Asked about Flat 3', 'AI: Hello\nUser: Hi', 'https://private.example/rec.wav', 0.42, now(), 95)`;
@@ -62,60 +78,49 @@ try {
   // Bad and expired links.
   assert.equal((await get(`/api/portal/${"0".repeat(64)}`)).statusCode, 404);
   assert.equal((await get(`/api/portal/not-a-token`)).statusCode, 404);
-  await sql`update businesses set portal_expires_at = now() - interval '1 minute' where id = ${b.id}`;
-  const expired = await get(`/api/portal/${token}`);
-  assert.equal(expired.statusCode, 410);
-  assert.equal(expired.json().businessName, b.name);
-  assert.equal((await resolvePortalToken(token)).ok, false);
-
-  // A demo number keeps the link open for as long as the demo runs, so extending the demo extends the link.
-  const DEMO = `+4420${String(Date.now()).slice(-8)}`;
-  await addPhoneNumber({ number: DEMO, purpose: "demo" });
-  await assignPhoneNumber(DEMO, b.id, null, "demo");
-  const later = new Date(Date.now() + 10 * 86400_000).toISOString();
-  await updateBusiness(b.id, { demo_expires_at: later });
-  const [num] = await sql`select expires_at from phone_numbers where number = ${DEMO}`;
-  assert.equal(new Date(num!.expires_at).toISOString(), later, "extending the demo moves the number's end date too");
   const withDemo = await resolvePortalToken(token);
-  assert.ok(withDemo.ok && withDemo.expiresAt === later, "link follows the demo number's end date");
-  // Extend: same link, and the demo, its number and the link all move on 7 days together.
-  const ext = (await extendPortal(b.id, 7))!;
-  assert.equal(ext.portal_token, token, "extending keeps the same link");
-  const extDate = new Date(new Date(later).getTime() + 7 * 86400_000).toISOString();
-  assert.equal(new Date(ext.demo_expires_at!).toISOString(), extDate, "demo extended 7 days from its end date");
+  assert.ok(withDemo.ok && withDemo.expiresAt === later, "link follows the demo's end date");
+
+  // Extend: same link, and the demo, its number and the link all move on 14 days together.
+  const ext = (await extendPortal(b.id, 14)) as Awaited<ReturnType<typeof getBusiness>>;
+  assert.equal(ext!.portal_token, token, "extending keeps the same link");
+  const extDate = new Date(new Date(later).getTime() + 14 * 86400_000).toISOString();
+  assert.equal(new Date(ext!.demo_expires_at!).toISOString(), extDate, "demo extended 14 days from its end date");
   const [num2] = await sql`select expires_at from phone_numbers where number = ${DEMO}`;
   assert.equal(new Date(num2!.expires_at).toISOString(), extDate, "number extended with it");
   const afterExt = await resolvePortalToken(token);
   assert.ok(afterExt.ok && afterExt.expiresAt === extDate, "old link still works, until the new date");
+
+  // Demo ended: the link shows the ended page.
   await sql`update businesses set demo_expires_at = now() - interval '1 minute' where id = ${b.id}`;
-  assert.equal((await resolvePortalToken(token)).ok, false, "ends when the demo ends");
+  const expired = await get(`/api/portal/${token}`);
+  assert.equal(expired.statusCode, 410);
+  assert.equal(expired.json().businessName, b.name);
+  // Extending an ended demo counts from now.
+  const revived = (await extendPortal(b.id, 14)) as Awaited<ReturnType<typeof getBusiness>>;
+  const rdays = (new Date(revived!.demo_expires_at!).getTime() - Date.now()) / 86400_000;
+  assert.ok(rdays > 13.9 && rdays <= 14, "14 days from now");
+  assert.equal((await resolvePortalToken(token)).ok, true, "same link works again");
+
+  // Number taken back: no dashboard.
   await sql`update phone_numbers set business_id = null where number = ${DEMO}`;
-  const noNum = await resolvePortalToken(token);
-  assert.ok(noNum.ok && noNum.expiresAt === extDate, "no number: the link's own date applies (extend moved it too)");
-  await sql`update businesses set portal_expires_at = now() - interval '1 minute' where id = ${b.id}`;
-  assert.equal((await resolvePortalToken(token)).ok, false, "and it ends on that date");
+  assert.equal((await resolvePortalToken(token)).ok, false, "no number, no dashboard");
 
   // A client number means the link never expires.
   await addPhoneNumber({ number: CLIENT, purpose: "client" });
   await assignPhoneNumber(CLIENT, b.id, null, "client");
   const client = await resolvePortalToken(token);
   assert.ok(client.ok && client.expiresAt === null, "client businesses' links don't expire");
-  await sql`update phone_numbers set business_id = null, purpose = 'demo' where number = ${CLIENT}`;
-
-  // No number: extend moves only the link's own date (from now, as it had passed), same link.
-  const linkOnly = (await extendPortal(b.id, 7))!;
-  assert.equal(linkOnly.portal_token, token);
-  const lodays = (new Date(linkOnly.portal_expires_at!).getTime() - Date.now()) / 86400_000;
-  assert.ok(lodays > 6.9 && lodays <= 7, "7 days from now on the same link");
-  assert.equal((await resolvePortalToken(token)).ok, true);
 
   // Replacing the link: the old one stops at once, the end date is unchanged, data untouched.
-  const before = (await getBusiness(b.id))!.portal_expires_at;
+  const before = (await getBusiness(b.id))!.demo_expires_at;
   const fresh = (await regeneratePortalToken(b.id))!;
   assert.notEqual(fresh.portal_token, token);
   assert.equal((await get(`/api/portal/${token}`)).statusCode, 404, "old link stops working");
-  assert.equal(new Date(fresh.portal_expires_at!).toISOString(), new Date(before!).toISOString(), "end date unchanged");
+  assert.equal(new Date(fresh.demo_expires_at!).toISOString(), new Date(before!).toISOString(), "end date unchanged");
   assert.equal((await get(`/api/portal/${fresh.portal_token}`)).json().stats.calls, 1, "no data deleted");
+  await sql`update phone_numbers set business_id = null, purpose = 'demo' where number = ${CLIENT}`;
+  await sql`update phone_numbers set business_id = ${b.id} where number = ${DEMO}`;
 
   // Recaps are claimed once per call.
   assert.equal(await claimCallRecap(`${tag}-call`), true);

@@ -20,7 +20,7 @@ export function PortalLinkCard({ business }: { business: Business }) {
     onSuccess: (data) => { qc.setQueryData(key, data); setConfirming(false); },
   });
   const extend = useMutation({
-    mutationFn: () => api<PortalLink>(`/businesses/${business.id}/portal/extend`, { method: "POST", body: JSON.stringify({ days: 7 }) }),
+    mutationFn: () => api<PortalLink>(`/businesses/${business.id}/portal/extend`, { method: "POST", body: JSON.stringify({ days: 14 }) }),
     // With a demo number this moves the demo's end date too, so refresh the business as well.
     onSuccess: (data) => { qc.setQueryData(key, data); qc.invalidateQueries({ queryKey: ["business", business.id] }); qc.invalidateQueries({ queryKey: ["businesses"] }); },
   });
@@ -49,17 +49,17 @@ export function PortalLinkCard({ business }: { business: Business }) {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" icon={<Copy className="h-4 w-4" />} onClick={copy}>{copied ? "Copied" : "Copy"}</Button>
               <Button size="sm" variant="outline" icon={<ExternalLink className="h-4 w-4" />} onClick={() => window.open(l.url, "_blank", "noopener")}>Open</Button>
-              {l.expiresAt !== null && (
-                <Button size="sm" icon={<CalendarPlus className="h-4 w-4" />} isLoading={extend.isPending} onClick={() => extend.mutate()}>Extend 7 days</Button>
+              {l.expiresAt !== null && business.status === "demo" && (
+                <Button size="sm" icon={<CalendarPlus className="h-4 w-4" />} isLoading={extend.isPending} onClick={() => extend.mutate()}>Extend 14 days</Button>
               )}
               <Button size="sm" variant="outline" icon={<RefreshCw className="h-4 w-4" />} onClick={() => setConfirming(true)}>Replace link</Button>
             </div>
-            {l.expiresAt !== null && (
-              <p className="text-xs text-gray-500">Extending keeps this same link. If the business has a demo number, the demo number is extended too.</p>
+            {l.expiresAt !== null && business.status === "demo" && (
+              <p className="text-xs text-gray-500">Extending keeps this same link and extends the demo number with it, so links in sent emails keep working.</p>
             )}
             {extend.error && <Alert tone="red">{(extend.error as Error).message}</Alert>}
           </>
-        ) : !link.isPending && <p className="text-sm text-gray-500">No portal link yet.</p>}
+        ) : !link.isPending && <p className="text-sm text-gray-500">No portal link yet. It appears once a phone number is assigned.</p>}
       </CardContent>
       <Modal open={confirming} onClose={() => setConfirming(false)} title="Replace the portal link?">
         <ModalContent>

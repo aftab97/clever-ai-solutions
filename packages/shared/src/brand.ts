@@ -23,7 +23,7 @@ export const DEMO_DISCLAIMER =
 /** How long a new demo runs: its number, calls and portal link share this one end date. */
 export const DEMO_DAYS = 14;
 /** Days added by the "Extend" button (same link, demo and number move together). */
-export const DEMO_EXTEND_DAYS = 7;
+export const DEMO_EXTEND_DAYS = 14;
 
 export const BRAND = {
   navy: "#0E1B2E",

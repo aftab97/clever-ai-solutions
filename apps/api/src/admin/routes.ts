@@ -151,12 +151,13 @@ export async function adminRoutes(app: FastifyInstance) {
     if (!b) throw new HttpError(404, "Business not found");
     return portalLink(b, baseUrl(req));
   });
-  /** More time on the same link; with a demo number the whole demo (calls, number, link) moves together. */
+  /** More time on the same link: the whole demo (calls, number, link) moves together. Needs a demo number. */
   app.post<{ Params: Params; Body: { days?: number } }>("/businesses/:id/portal/extend", async (req) => {
     const days = req.body?.days ?? DEMO_EXTEND_DAYS;
     if (!Number.isInteger(days) || days < 1 || days > 60) throw new HttpError(400, "days must be a whole number from 1 to 60");
     const b = await extendPortal(req.params.id, days);
     if (!b) throw new HttpError(404, "Business not found");
+    if (b === "no_demo_number") throw new HttpError(400, "Only a demo with a demo number can be extended. Assign a number first.");
     return portalLink(b, baseUrl(req));
   });
 

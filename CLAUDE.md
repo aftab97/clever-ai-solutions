@@ -10,7 +10,7 @@ Sales motion: we create a personalised demo for a prospect agency (crawl their s
 
 ## Key decisions (don't relitigate without asking Aftab)
 
-- **One dedicated number per tenant** (not one shared multi-tenant number). Pool of Twilio numbers; demos default to 14 days (`DEMO_DAYS`); number, calls and portal link share one end date.
+- **One dedicated number per tenant** (not one shared multi-tenant number). Pool of Twilio numbers; demos run 14 days from when they get their number (`DEMO_DAYS`); number, calls and portal link share one end date, and the portal link only works while a number is assigned.
 - **Number reuse**: when assigning, pick in order: never-used → expired demo → demo quiet for 7+ days. Never take a client's number or the public demo number (`claimFreeNumber` in `packages/db/src/businesses.ts`).
 - **Spend limits (demo lines only; client numbers never limited)**: per-business `voice_cap_usd` (default $2, null = none) counted from the current demo number's `assigned_at`, so reassignment resets it; per-caller 5 calls/hour and a $10 London-day cap across demo lines (`app_settings.spend_limits`, Settings page; one email to Aftab when hit). Over a limit, `assistant-request` returns an error Vapi speaks ("This demo has reached its limit…"). Demo calls: max 6 min, 30s silence; client 30 min. Calls are recorded at start (`recordCallStart`). `apps/api/src/vapi/limits.ts`, `packages/db/src/limits.ts`.
 - **Client portal** (`/portal/<token>`, docs/portal.md): view-only, link-based, GET-only API, masked callers, no audio.

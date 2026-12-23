@@ -4,14 +4,15 @@ A view-only dashboard an agency opens from a link, like a booking confirmation: 
 
 - **Access**: one unguessable token per business (`businesses.portal_token`, 64 hex). Created with the business;
   Admin → business → Overview → *Client portal* to copy, open, extend or replace it.
-- **Expiry**: one date per demo. While a business has a demo number, its link works until the demo ends
-  (`demo_expires_at`), the same moment the number stops answering. Without a number, the link's own date applies
-  (`portal_expires_at`, 14 days from creation). Businesses with a client number never expire. Changing
-  `demo_expires_at` also moves the demo number's own `expires_at`, so the number isn't reclaimed early.
-  Expiry only removes access: **no data is deleted**. Expired → "This demo has ended" page with our contact details.
-- **Extend 7 days** (Admin → business → Overview → *Client portal*, `POST /businesses/:id/portal/extend`): more time on
-  the **same link**, so links in emails already sent keep working. With a demo number it extends the demo itself
-  (calls, number and link together); without one, only the link. Counts from the current end date, or from now.
+- **No number, no link**: the dashboard link only works (and only shows in the admin) while the business has a
+  number assigned. A new business gets its token at creation, but the link stays off until its number arrives.
+- **Expiry**: one date per demo. A demo runs 14 days from when it gets its number (`DEMO_DAYS`); its number, calls and
+  link all end on `demo_expires_at`. Changing that date also moves the demo number's own `expires_at`, so the number
+  isn't reclaimed early. Client and website-demo numbers never expire. Expiry only removes access: **no data is
+  deleted**. Ended or no number → "This demo has ended" page with our contact details.
+- **Extend 14 days** (Admin → business → Overview → *Client portal*, `POST /businesses/:id/portal/extend`): more time
+  on the **same link**, so links in emails already sent keep working. Extends the demo itself (calls, number and link
+  together), counting from the current end date, or from now. Needs a demo number.
 - **Replace link** (`/portal/regenerate`): only for a link that reached the wrong person. New address, old one stops
   at once (including in sent emails); the end date doesn't change.
 - **View-only**: `/api/portal/:token/*` registers GET only; every other method gets 405. The portal is a separate
