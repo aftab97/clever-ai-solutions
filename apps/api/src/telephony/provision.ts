@@ -6,7 +6,7 @@ import {
 } from "@cas/db";
 import { PipelineError, runInBackground, runStep, type StepResult } from "@cas/ingest";
 import type { PipelineRun, PipelineStep } from "@cas/shared";
-import { DEMO_DAYS } from "@cas/shared";
+import { DEMO_DAYS, INACTIVE_DAYS } from "@cas/shared";
 import { config } from "../config";
 
 const twilioAuth = () =>
@@ -146,7 +146,7 @@ async function assignStep(runId: string, businessId: string, existing?: Pipeline
       : null;
     const claimed = await claimFreeNumber(businessId, isDemo ? "demo" : "client", expiresAt);
     if (!claimed) {
-      throw new PipelineError("pool_empty", "No free numbers: none unused, expired or inactive for 7+ days. Buy a number (Numbers → Buy UK number), then retry this step.", true);
+      throw new PipelineError("pool_empty", `No free numbers: none unused, expired or inactive for ${INACTIVE_DAYS}+ days. Buy a number (Numbers → Buy UK number), then retry this step.`, true);
     }
     // One end date per demo: the business's demo date (calls, dashboard) matches the number's.
     if (isDemo && expiresAt) await updateBusiness(businessId, { demo_expires_at: expiresAt });

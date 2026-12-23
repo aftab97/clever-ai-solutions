@@ -27,7 +27,7 @@ asks for confirmation. Run Sync afterwards to register it with Vapi.
 
 1. A never-assigned (or released) number
 2. A demo number whose demo has expired
-3. A demo number that hasn't been called for **7+ days**, oldest first (reclaimed; the step output says from whom)
+3. A demo number that hasn't been called for **14+ days** (`INACTIVE_DAYS`, matching the 14-day demo), oldest first (reclaimed; the step output says from whom)
 
 Client numbers and the public demo line are never reclaimed. A demo business's number expires with its
 demo (14 days by default, `DEMO_DAYS`); an active client's number never expires.

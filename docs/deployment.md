@@ -63,9 +63,9 @@ Read-only diagnostics across the whole call path, newest first, times in UTC:
 | `/api/ops/vapi/calls?limit=20` | Vapi's record of recent calls (status, endedReason, customer, transcript, summary) |
 | `/api/ops/twilio?minutes=60&limit=50` | Twilio error alerts and recent calls |
 
-Access is set in Terraform: `ops_public` (default `true`: no token needed) and `ops_redact` (default `false`: raw
-data). Secrets are masked either way. **Before real callers (prospects or clients) use the service, set
-`ops_public = false`** (then it needs `Authorization: Bearer <ADMIN_TOKEN>`) or at least `ops_redact = true`.
+Access is set in Terraform: `ops_public` (default `false`, locked since 18 Dec 2026: needs `Authorization: Bearer
+<ADMIN_TOKEN>` or Claude's agent token) and `ops_redact` (default `false`: raw data for whoever has a token).
+Secrets are masked either way. Keep `ops_public = false`: the output includes caller numbers and transcripts.
 
 The service account needs `roles/logging.viewer` for the logs endpoint (granted by `./scripts/setup.sh bootstrap`):
 `gcloud projects add-iam-policy-binding PROJECT --member serviceAccount:cas-api@PROJECT.iam.gserviceaccount.com --role roles/logging.viewer --condition=None`

@@ -64,7 +64,7 @@ and point a Vapi phone number's server URL at `https://YOUR-TUNNEL/vapi/webhook`
   *Test retrieval* shows what the agent would find for a question.
 - **Test agent:** run any agent tool against the business's live data, without a phone.
 - **Phone numbers:** which business each number serves, last called, call count, and which are free
-  to reuse (unused, demo expired, or demo quiet for 7+ days). Sync from Twilio and buy numbers here.
+  to reuse (unused, demo expired, or demo quiet for 14+ days). Sync from Twilio and buy numbers here.
 - **Settings → Models:** choose the extraction model and the default voice-agent model; businesses
   can override the voice model.
 

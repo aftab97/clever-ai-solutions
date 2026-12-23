@@ -3,7 +3,7 @@ import { Phone, Plus, RefreshCw, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { Business, PhoneNumber, PipelineRun } from "@cas/shared/browser";
-import { DEMO_DAYS } from "@cas/shared/browser";
+import { DEMO_DAYS, INACTIVE_DAYS } from "@cas/shared/browser";
 import {
   Alert, Badge, Button, EmptyState, FormField, Input, LinkButton, Modal, ModalContent, ModalFooter, Select, Stat, Table, TableSkeleton,
   TBody, TD, THead, TR,
@@ -13,7 +13,6 @@ import { api, formatDate, relativeTime } from "../lib/api";
 import { businessStatus, numberPurpose } from "../lib/status";
 import { RunSlideout } from "./business/PipelineTab";
 
-const INACTIVE_DAYS = 7;
 
 function availability(n: PhoneNumber): { label: string; tone: "green" | "yellow" | "gray" | "blue" } {
   if (n.purpose === "public_demo") return { label: "Website demo line", tone: "blue" };
@@ -232,7 +231,7 @@ function AssignModal({ number, businesses, onClose }: { number: PhoneNumber | nu
             </Select>
           </FormField>
           <FormField label="Use" htmlFor="purpose"
-            hint="Demo lines can be reclaimed after they expire or go quiet for 7 days. Client and website demo lines are never reassigned automatically.">
+            hint={`Demo lines can be reclaimed after they expire or go quiet for ${INACTIVE_DAYS} days. Client and website demo lines are never reassigned automatically.`}>
             <Select id="purpose" value={effectivePurpose} onChange={(e) => setPurpose(e.target.value as typeof purpose)}>
               <option value="demo">Prospect demo (expires)</option>
               <option value="client">Client line</option>
