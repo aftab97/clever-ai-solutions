@@ -1,6 +1,7 @@
 // Client portal access: one unguessable token per business. Expiry only removes access; no data is ever deleted here.
-import { DEMO_PORTAL_DAYS, type Business } from "@cas/shared";
+import { DEMO_EXTEND_DAYS, type Business } from "@cas/shared";
 import { db } from "./client";
+import { getBusiness, updateBusiness } from "./businesses";
 
 export type PortalAccess =
   | { ok: true; business: Business; expiresAt: string | null }
@@ -26,18 +27,15 @@ type ExpiryFields = Pick<Business, "id"> & {
 };
 
 /**
- * When the portal link stops working, or null if it doesn't expire.
+ * When the portal link stops working, or null if it doesn't expire. One date per demo:
  * - Client number: never.
- * - Demo number assigned: stays open as long as the demo does (demo_expires_at), so extending a demo
- *   extends the dashboard too. A regenerated link's own window still counts if it runs later.
- * - No number: the link's own window (portal_expires_at).
+ * - Demo number assigned: when the demo ends (demo_expires_at), the same date the number stops answering.
+ * - No number: the link's own date (portal_expires_at).
  */
 export async function portalExpiry(b: ExpiryFields): Promise<string | null> {
   if (await hasClientNumber(b.id)) return null;
-  const own = b.portal_expires_at ? new Date(b.portal_expires_at) : null;
-  const demo = b.demo_expires_at ? new Date(b.demo_expires_at) : null;
-  if (demo && (await hasDemoNumber(b.id))) return new Date(Math.max(demo.getTime(), own?.getTime() ?? 0)).toISOString();
-  return own ? own.toISOString() : null;
+  if (b.demo_expires_at && (await hasDemoNumber(b.id))) return new Date(b.demo_expires_at).toISOString();
+  return b.portal_expires_at ? new Date(b.portal_expires_at).toISOString() : null;
 }
 
 export async function resolvePortalToken(token: string, now = new Date()): Promise<PortalAccess> {
@@ -50,15 +48,38 @@ export async function resolvePortalToken(token: string, now = new Date()): Promi
   return { ok: true, business, expiresAt };
 }
 
-/** Issues a new link (the old one stops working at once) with a fresh 7-day window. */
+/**
+ * Replaces the link (the old one stops working at once, including in emails already sent). Only for a link that
+ * reached the wrong person: the end date doesn't change. To give more time, use extendPortal (same link).
+ */
 export async function regeneratePortalToken(businessId: string): Promise<Business | null> {
   const rows = await db()<Business[]>`
     update businesses set
       portal_token = replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''),
-      portal_issued_at = now(),
-      portal_expires_at = now() + make_interval(days => ${DEMO_PORTAL_DAYS})
+      portal_issued_at = now()
     where id = ${businessId} returning *`;
   return rows[0] ?? null;
+}
+
+/**
+ * More time on the SAME link, so links in emails already sent keep working. With a demo number this extends the
+ * demo itself (calls, the number's own date and the link move together); without one, only the link's date moves.
+ * Counts from the current end date, or from now if that has passed.
+ */
+export async function extendPortal(businessId: string, days = DEMO_EXTEND_DAYS): Promise<Business | null> {
+  const b = await getBusiness(businessId);
+  if (!b) return null;
+  if (await hasClientNumber(b.id)) return b;
+  const from = (d?: string | Date | null) => Math.max(Date.now(), d ? new Date(d).getTime() : 0);
+  if (b.demo_expires_at && (await hasDemoNumber(b.id))) {
+    const next = new Date(from(b.demo_expires_at) + days * 86400_000).toISOString();
+    await updateBusiness(b.id, { demo_expires_at: next });
+    await db()`update businesses set portal_expires_at = greatest(portal_expires_at, ${next}::timestamptz) where id = ${b.id}`;
+  } else {
+    const next = new Date(from((b as ExpiryFields).portal_expires_at) + days * 86400_000).toISOString();
+    await db()`update businesses set portal_expires_at = ${next}::timestamptz where id = ${b.id}`;
+  }
+  return getBusiness(b.id);
 }
 
 /** Claims the recap for a call; true only for the first caller, so a recap is never sent twice. */

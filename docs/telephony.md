@@ -30,7 +30,7 @@ asks for confirmation. Run Sync afterwards to register it with Vapi.
 3. A demo number that hasn't been called for **7+ days**, oldest first (reclaimed; the step output says from whom)
 
 Client numbers and the public demo line are never reclaimed. A demo business's number expires with its
-demo (7 days by default); an active client's number never expires.
+demo (14 days by default, `DEMO_DAYS`); an active client's number never expires.
 
 `last_called_at` and `call_count` are updated on every incoming call (at `assistant-request`), so
 "inactive" is based on real calls.

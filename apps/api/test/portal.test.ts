@@ -6,7 +6,7 @@ process.env.ADMIN_TOKEN = "a".repeat(40);
 process.env.VAPI_WEBHOOK_TOKEN = "b".repeat(40);
 process.env.PORTAL_HOST = "portal.example.test";
 
-const { db, closeDb, createBusiness, addPhoneNumber, assignPhoneNumber, resolvePortalToken, regeneratePortalToken, claimCallRecap, getBusiness, updateBusiness } = await import("@cas/db");
+const { db, closeDb, createBusiness, addPhoneNumber, assignPhoneNumber, resolvePortalToken, regeneratePortalToken, claimCallRecap, getBusiness, updateBusiness, extendPortal } = await import("@cas/db");
 const { buildApp } = await import("../src/app");
 
 const sql = db();
@@ -78,10 +78,22 @@ try {
   assert.equal(new Date(num!.expires_at).toISOString(), later, "extending the demo moves the number's end date too");
   const withDemo = await resolvePortalToken(token);
   assert.ok(withDemo.ok && withDemo.expiresAt === later, "link follows the demo number's end date");
+  // Extend: same link, and the demo, its number and the link all move on 7 days together.
+  const ext = (await extendPortal(b.id, 7))!;
+  assert.equal(ext.portal_token, token, "extending keeps the same link");
+  const extDate = new Date(new Date(later).getTime() + 7 * 86400_000).toISOString();
+  assert.equal(new Date(ext.demo_expires_at!).toISOString(), extDate, "demo extended 7 days from its end date");
+  const [num2] = await sql`select expires_at from phone_numbers where number = ${DEMO}`;
+  assert.equal(new Date(num2!.expires_at).toISOString(), extDate, "number extended with it");
+  const afterExt = await resolvePortalToken(token);
+  assert.ok(afterExt.ok && afterExt.expiresAt === extDate, "old link still works, until the new date");
   await sql`update businesses set demo_expires_at = now() - interval '1 minute' where id = ${b.id}`;
   assert.equal((await resolvePortalToken(token)).ok, false, "ends when the demo ends");
   await sql`update phone_numbers set business_id = null where number = ${DEMO}`;
-  assert.equal((await resolvePortalToken(token)).ok, false, "no number: the link's own window applies");
+  const noNum = await resolvePortalToken(token);
+  assert.ok(noNum.ok && noNum.expiresAt === extDate, "no number: the link's own date applies (extend moved it too)");
+  await sql`update businesses set portal_expires_at = now() - interval '1 minute' where id = ${b.id}`;
+  assert.equal((await resolvePortalToken(token)).ok, false, "and it ends on that date");
 
   // A client number means the link never expires.
   await addPhoneNumber({ number: CLIENT, purpose: "client" });
@@ -90,12 +102,19 @@ try {
   assert.ok(client.ok && client.expiresAt === null, "client businesses' links don't expire");
   await sql`update phone_numbers set business_id = null, purpose = 'demo' where number = ${CLIENT}`;
 
-  // Regenerating replaces the link and gives a fresh 7 days; data is untouched.
+  // No number: extend moves only the link's own date (from now, as it had passed), same link.
+  const linkOnly = (await extendPortal(b.id, 7))!;
+  assert.equal(linkOnly.portal_token, token);
+  const lodays = (new Date(linkOnly.portal_expires_at!).getTime() - Date.now()) / 86400_000;
+  assert.ok(lodays > 6.9 && lodays <= 7, "7 days from now on the same link");
+  assert.equal((await resolvePortalToken(token)).ok, true);
+
+  // Replacing the link: the old one stops at once, the end date is unchanged, data untouched.
+  const before = (await getBusiness(b.id))!.portal_expires_at;
   const fresh = (await regeneratePortalToken(b.id))!;
   assert.notEqual(fresh.portal_token, token);
   assert.equal((await get(`/api/portal/${token}`)).statusCode, 404, "old link stops working");
-  const days = (new Date(fresh.portal_expires_at!).getTime() - Date.now()) / 86400_000;
-  assert.ok(days > 6.9 && days <= 7, "fresh 7-day window");
+  assert.equal(new Date(fresh.portal_expires_at!).toISOString(), new Date(before!).toISOString(), "end date unchanged");
   assert.equal((await get(`/api/portal/${fresh.portal_token}`)).json().stats.calls, 1, "no data deleted");
 
   // Recaps are claimed once per call.

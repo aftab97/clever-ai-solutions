@@ -5,7 +5,7 @@ import { checklistStatus } from "../checklist";
 import { testEmail } from "../email-templates";
 import { bearerAllowed } from "../auth";
 import {
-  addPhoneNumber, purgeCallerData, regeneratePortalToken, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
+  addPhoneNumber, purgeCallerData, regeneratePortalToken, extendPortal, failedSteps, getStep, listAccountRuns, assignPhoneNumber, createBusiness, createDocument, deleteDocument,
   deletePhoneNumber, getBusiness, getCoreActivity, getDocument, getRun, getSetting, lettings, listBusinesses,
   listChunks, listDocuments, listDraftIds, listExtracted, listPhoneNumbers, listRuns, listSteps, searchChunks,
   setSetting, updateBusiness, updateDocument, businessSpend, getSpendLimits, LIMITS_SETTING_KEY, type SpendLimits,
@@ -19,6 +19,7 @@ import {
   AGENT_MODELS, checklistFor, isDemoBusiness, EXTRACTION_MODELS, isVerticalId, PROVIDER_KEY_ENV, VERTICAL_LIST,
   type Business, type BusinessInput, type ChecklistItem, type ChecklistStatus, type ModelChoice, type ModelProvider,
   type ModelSettings, type PhoneNumberPurpose, type PropertyInput,
+  DEMO_DAYS, DEMO_EXTEND_DAYS,
 } from "@cas/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
@@ -113,7 +114,7 @@ export async function adminRoutes(app: FastifyInstance) {
     const status = rest.status ?? "demo";
     const business = await createBusiness({
       ...rest, name: name.trim(), vertical, status, slug: rest.slug?.trim() || slugify(name),
-      demo_expires_at: rest.demo_expires_at ?? (status === "demo" ? new Date(Date.now() + 7 * 86400_000).toISOString() : null),
+      demo_expires_at: rest.demo_expires_at ?? (status === "demo" ? new Date(Date.now() + DEMO_DAYS * 86400_000).toISOString() : null),
     });
     // Onboarding automation: provision a number and/or crawl the website, both as watchable pipeline runs.
     if (assign_number) await startProvision(business.id, `${baseUrl(req)}/vapi/webhook`, { assign: true });
@@ -144,9 +145,17 @@ export async function adminRoutes(app: FastifyInstance) {
   });
 
   app.get<{ Params: Params }>("/businesses/:id/portal", async (req) => portalLink(await businessOr404(req.params.id), baseUrl(req)));
-  /** New portal link: the old one stops working at once; demo links get a fresh 7 days. */
+  /** Replace the link (old one stops at once, end date unchanged). Only for a link that reached the wrong person. */
   app.post<{ Params: Params }>("/businesses/:id/portal/regenerate", async (req) => {
     const b = await regeneratePortalToken(req.params.id);
+    if (!b) throw new HttpError(404, "Business not found");
+    return portalLink(b, baseUrl(req));
+  });
+  /** More time on the same link; with a demo number the whole demo (calls, number, link) moves together. */
+  app.post<{ Params: Params; Body: { days?: number } }>("/businesses/:id/portal/extend", async (req) => {
+    const days = req.body?.days ?? DEMO_EXTEND_DAYS;
+    if (!Number.isInteger(days) || days < 1 || days > 60) throw new HttpError(400, "days must be a whole number from 1 to 60");
+    const b = await extendPortal(req.params.id, days);
     if (!b) throw new HttpError(404, "Business not found");
     return portalLink(b, baseUrl(req));
   });

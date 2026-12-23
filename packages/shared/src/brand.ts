@@ -20,7 +20,10 @@ export const DEMO_DISCLAIMER =
   "This is a demo. The information shown is for demonstration only and may be deleted at any time once the demo ends.";
 
 /** How long a demo business's portal link works after it's issued. Client businesses' links don't expire. */
-export const DEMO_PORTAL_DAYS = 7;
+/** How long a new demo runs: its number, calls and portal link share this one end date. */
+export const DEMO_DAYS = 14;
+/** Days added by the "Extend" button (same link, demo and number move together). */
+export const DEMO_EXTEND_DAYS = 7;
 
 export const BRAND = {
   navy: "#0E1B2E",
