@@ -4,7 +4,10 @@ A view-only dashboard an agency opens from a link, like a booking confirmation: 
 
 - **Access**: one unguessable token per business (`businesses.portal_token`, 64 hex). Created with the business;
   Admin → business → Overview → *Client portal* to copy, open or regenerate it. Regenerating stops the old link at once.
-- **Expiry**: demo businesses' links work for 7 days from issue (`portal_expires_at`; regenerate = fresh 7 days).
+- **Expiry**: while a business has a demo number, its link works for as long as the demo does (`demo_expires_at`),
+  so extending the demo extends the dashboard too (changing `demo_expires_at` also moves the demo number's own
+  `expires_at`, so the number isn't reclaimed early). Without a number, links work for 7 days from issue
+  (`portal_expires_at`; regenerate = fresh 7 days, which also counts if it runs past the demo).
   Businesses with a client number never expire. Expiry only removes access: **no data is deleted**.
   Expired → "This demo has ended" page with our contact details.
 - **View-only**: `/api/portal/:token/*` registers GET only; every other method gets 405. The portal is a separate

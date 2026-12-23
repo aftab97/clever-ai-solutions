@@ -55,6 +55,12 @@ export async function updateBusiness(id: string, patch: Partial<BusinessInput>):
       updated_at = now()
     where id = ${id}
     returning *`;
+  // One end date for a demo: moving the business's demo date moves its demo number's date too, so the number
+  // isn't reclaimed as "demo expired" while the demo (and its portal link) is still running.
+  if ("demo_expires_at" in patch) {
+    await db()`update phone_numbers set expires_at = ${next.demo_expires_at as string | null}
+      where business_id = ${id} and purpose = 'demo'`;
+  }
   return rows[0] ?? null;
 }
 

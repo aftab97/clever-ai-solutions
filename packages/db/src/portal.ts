@@ -13,10 +13,31 @@ export async function hasClientNumber(businessId: string): Promise<boolean> {
   return (rows[0]?.n ?? 0) > 0;
 }
 
-/** When the portal link stops working, or null if it doesn't expire. */
-export async function portalExpiry(b: Pick<Business, "id"> & { portal_expires_at?: string | Date | null }): Promise<string | null> {
+/** True when a demo number is assigned to the business right now. */
+export async function hasDemoNumber(businessId: string): Promise<boolean> {
+  const rows = await db()<{ n: number }[]>`
+    select count(*)::int as n from phone_numbers where business_id = ${businessId} and purpose = 'demo'`;
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+type ExpiryFields = Pick<Business, "id"> & {
+  portal_expires_at?: string | Date | null;
+  demo_expires_at?: string | Date | null;
+};
+
+/**
+ * When the portal link stops working, or null if it doesn't expire.
+ * - Client number: never.
+ * - Demo number assigned: stays open as long as the demo does (demo_expires_at), so extending a demo
+ *   extends the dashboard too. A regenerated link's own window still counts if it runs later.
+ * - No number: the link's own window (portal_expires_at).
+ */
+export async function portalExpiry(b: ExpiryFields): Promise<string | null> {
   if (await hasClientNumber(b.id)) return null;
-  return b.portal_expires_at ? new Date(b.portal_expires_at).toISOString() : null;
+  const own = b.portal_expires_at ? new Date(b.portal_expires_at) : null;
+  const demo = b.demo_expires_at ? new Date(b.demo_expires_at) : null;
+  if (demo && (await hasDemoNumber(b.id))) return new Date(Math.max(demo.getTime(), own?.getTime() ?? 0)).toISOString();
+  return own ? own.toISOString() : null;
 }
 
 export async function resolvePortalToken(token: string, now = new Date()): Promise<PortalAccess> {

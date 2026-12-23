@@ -6,7 +6,7 @@ process.env.ADMIN_TOKEN = "a".repeat(40);
 process.env.VAPI_WEBHOOK_TOKEN = "b".repeat(40);
 process.env.PORTAL_HOST = "portal.example.test";
 
-const { db, closeDb, createBusiness, addPhoneNumber, assignPhoneNumber, resolvePortalToken, regeneratePortalToken, claimCallRecap, getBusiness } = await import("@cas/db");
+const { db, closeDb, createBusiness, addPhoneNumber, assignPhoneNumber, resolvePortalToken, regeneratePortalToken, claimCallRecap, getBusiness, updateBusiness } = await import("@cas/db");
 const { buildApp } = await import("../src/app");
 
 const sql = db();
@@ -67,6 +67,21 @@ try {
   assert.equal(expired.statusCode, 410);
   assert.equal(expired.json().businessName, b.name);
   assert.equal((await resolvePortalToken(token)).ok, false);
+
+  // A demo number keeps the link open for as long as the demo runs, so extending the demo extends the link.
+  const DEMO = `+4420${String(Date.now()).slice(-8)}`;
+  await addPhoneNumber({ number: DEMO, purpose: "demo" });
+  await assignPhoneNumber(DEMO, b.id, null, "demo");
+  const later = new Date(Date.now() + 10 * 86400_000).toISOString();
+  await updateBusiness(b.id, { demo_expires_at: later });
+  const [num] = await sql`select expires_at from phone_numbers where number = ${DEMO}`;
+  assert.equal(new Date(num!.expires_at).toISOString(), later, "extending the demo moves the number's end date too");
+  const withDemo = await resolvePortalToken(token);
+  assert.ok(withDemo.ok && withDemo.expiresAt === later, "link follows the demo number's end date");
+  await sql`update businesses set demo_expires_at = now() - interval '1 minute' where id = ${b.id}`;
+  assert.equal((await resolvePortalToken(token)).ok, false, "ends when the demo ends");
+  await sql`update phone_numbers set business_id = null where number = ${DEMO}`;
+  assert.equal((await resolvePortalToken(token)).ok, false, "no number: the link's own window applies");
 
   // A client number means the link never expires.
   await addPhoneNumber({ number: CLIENT, purpose: "client" });
