@@ -15,14 +15,19 @@ export interface JobDetail {
   description: string; applyMode: "onsite" | "external" | "unknown";
 }
 export interface SearchResult { ids: string[]; total: number }
-export interface SubmitResult { outcome: "submitted" | "unconfirmed" | "rejected"; text: string; blank?: string[] }
+export interface SubmitResult { outcome: "submitted" | "to_finish" | "unconfirmed" | "rejected"; text: string; blank?: string[]; /** Where to finish the application, when the recruiter has a second form. */ link?: string }
 /** A last look at the filled-in form: required fields still empty, and fields our form reader didn't pick up. */
 export interface FormCheck { blank: string[]; unrecognised: string[] }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const JOB_ID = /[0-9A-F]{18}/g;
 const CONFIRMED = /thank you for (your application|applying)|application (has been|was|is) (successfully )?(sent|submitted|received)|successfully (applied|submitted|sent)|you have (successfully )?applied/i;
+/** JobServe took its part, but the recruiter wants a second form filled in on their own site. */
+const SECOND_FORM = /first step complete|need to finish your job application/i;
 const CAPTCHA = "iframe[src*='captcha' i], iframe[src*='challenges.cloudflare' i], .g-recaptcha, .h-captcha, .cf-turnstile, #challenge-form";
+
+/** Some adverts put a label in the title itself: "Job Title: Senior Engineer". */
+export const cleanTitle = (t: string) => t.replace(/^\s*(job\s*title|job\s*role|position|role|title)\s*[:–-]\s*/i, "").trim() || t;
 
 export function parseDetail(id: string, html: string): JobDetail {
   const root = parse(html);
@@ -32,7 +37,7 @@ export function parseDetail(id: string, html: string): JobDetail {
   const description = (skills?.structuredText ?? "").replace(/\n{3,}/g, "\n\n").trim();
   return {
     id,
-    title: t("#td_jobpositionlink") ?? t("#positiontitle") ?? "",
+    title: cleanTitle(t("#td_jobpositionlink") ?? t("#positiontitle") ?? ""),
     agency: t("#td_posted_by")?.replace(/^Posted by:\s*/i, "") ?? null,
     locationSalary: t("#td_location_salary"),
     jobType: t("#td_job_type"),
@@ -222,6 +227,10 @@ export class JobserveClient {
     await this.page.waitForLoadState("load").catch(() => {});
     if (await this.page.locator(CAPTCHA).count()) throw new BlockedError("JobServe showed a CAPTCHA after Apply");
     const text = (await this.page.innerText("body").catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 1500);
+    if (SECOND_FORM.test(text)) {
+      const hrefs = (await this.page.evaluate("[...document.querySelectorAll('a')].filter((a) => /^\\s*(clicking )?here\\s*$/i.test(a.innerText)).map((a) => a.href)").catch(() => [])) as string[];
+      return { outcome: "to_finish", text, link: hrefs.find((h) => /^https?:/i.test(h)) ?? this.page.url() };
+    }
     if (CONFIRMED.test(text)) return { outcome: "submitted", text };
     const error = (await this.page.locator("#customerror:visible, .error:visible, #val:visible").allInnerTexts().catch(() => [])).join(" ").trim() || this.lastDialog;
     // The form came back, so nothing was sent: say what it complained about and what's still blank.

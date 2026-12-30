@@ -9,9 +9,22 @@ everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh wor
 
 1. `cas-api` checks the London clock each minute (`apps/api/src/jobserve/scheduler.ts`) and starts the Cloud Run job
    `cas-jobserve` at each run time. The database lets a slot run once only. (Not Cloud Scheduler: the deploy account can't create it.)
-2. The job (`packages/jobserve/src/run.ts`) copies the base CVs from the CV bucket, searches each keyword, reads each job, then its form.
+2. The job (`packages/jobserve/src/run.ts`) copies the base CVs from the CV bucket, searches each keyword, reads each job, checks it suits his CVs, then reads its form.
 3. The CV is tailored, the form filled in and checked, and Apply pressed only in live mode.
 4. `cas-api` emails a summary: applied, not applied and why, questions to answer, form changes.
+
+## Which jobs it applies for
+
+With `apply_to: "good_fit"`, each advert is judged before its form is opened or a CV is written (`packages/jobserve/src/screen.ts`), against all his CVs together:
+
+- **Role first.** A different kind of job (project manager, product owner, security analyst, SAP...) scores 20 at most, whatever skills it mentions.
+- **Must-haves next.** The exact skill counts in full and a close equivalent (Azure for AWS, Angular for React) counts 85%. Nice-to-haves don't count.
+- **Ruled out:** jobs needing active clearance he doesn't hold, and jobs mainly about one specialist product he hasn't used.
+
+The model reads the advert; the score is worked out in code. Below `min_fit` (60 unless changed) the job is `skipped` with the reason in the log and email.
+A skipped job is judged again if it's still in the next search. `apply_to: "all"` turns this off, and a job picked by its link is never judged.
+
+A wide list of keywords is safe with this on: the keywords find jobs and the check decides. A keyword that won't search is logged and the rest carry on.
 
 ## How JobServe works (checked 30 Dec 2026)
 
@@ -36,7 +49,8 @@ No covering letter is written. JobServe pre-fills that box with its own short on
 Nothing is guessed. A required question without an answer holds that job (`needs_answer`) and appears in the summary email; answering it once
 covers every later form. Before Apply, the form is compared with what we understood: fields we don't know and required ones still blank are
 logged as `form_changed` with a screenshot. If JobServe hands the form back, the job is `rejected` with its message and the blank fields, and is
-tried again next run. `submitting`, `submitted` and `unconfirmed` are never tried again. Three unclear results in a row stop the run. The same title
+tried again next run. `submitting`, `submitted`, `to_finish` and `unconfirmed` are never tried again.
+Some recruiters want a second form on their own site: that job is `to_finish`, with the link in the summary email for Aftab to complete. Three unclear results in a row stop the run. The same title
 and company reposted under a new id within 30 days is skipped too.
 
 ## CVs

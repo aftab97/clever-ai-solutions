@@ -1,11 +1,12 @@
-// One run: search → details → read form → tailor CV → fill in → (live mode only) Apply.
+// One run: search → details → does it suit his CVs? → read form → tailor CV → fill in → (live mode only) Apply.
 // Each job's outcome is saved as it happens, so a crash loses nothing and no job is ever applied for twice.
 import { jobserve as store } from "@cas/db";
-import { FIT_THRESHOLD, missingProfile, type JobserveSettings } from "@cas/shared";
+import { missingProfile, type JobserveSettings } from "@cas/shared";
 import { BlockedError, type JobDetail, type JobserveClient } from "./client";
 import { outOfDate, readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
 import type { StoredCv, saveTailoredCv } from "./bucket";
 import { isKnown, planForm } from "./form";
+import { screenJob, type Screening } from "./screen";
 
 export interface RunDeps {
   client: Pick<JobserveClient, "open" | "close" | "resolve" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
@@ -14,6 +15,7 @@ export interface RunDeps {
   /** Keeps the CV used for a job in the CV bucket, so Aftab can check it. */
   saveCv?: (cv: Parameters<typeof saveTailoredCv>[0]) => Promise<string>;
   tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[], focus: string[]) => Promise<Tailored>;
+  screen?: (job: JobDetail, cvs: BaseCv[], clearance: string, confirmed: ConfirmedSkill[], focus: string[]) => Promise<Screening>;
 }
 
 /** Stop if this many applications in a row end without a clear confirmation: something about the site has changed. */
@@ -22,8 +24,8 @@ const MAX_CV_FAILURES = 3;
 
 export async function runJobserve(run: { id: string; mode: "test" | "live"; only_job?: string | null }, settings: JobserveSettings, deps: RunDeps) {
   const { client } = deps;
-  const tailor = deps.tailor ?? tailorCv;
-  const counts: Record<string, number> = { found: 0, onsite: 0, external: 0, already_done: 0, test_ready: 0, submitted: 0, unconfirmed: 0, rejected: 0, needs_answer: 0, form_changes: 0, skipped: 0, errors: 0 };
+  const tailor = deps.tailor ?? tailorCv, screen = deps.screen ?? screenJob;
+  const counts: Record<string, number> = { found: 0, onsite: 0, external: 0, already_done: 0, test_ready: 0, submitted: 0, to_finish: 0, unconfirmed: 0, rejected: 0, needs_answer: 0, form_changes: 0, skipped: 0, poor_fit: 0, errors: 0 };
   const add = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
   const log = (event: string, message: string, extra: { level?: "info" | "warn" | "error"; jobId?: string; data?: unknown } = {}) => {
     console.log(JSON.stringify({ severity: extra.level === "error" ? "ERROR" : extra.level === "warn" ? "WARNING" : "INFO", message: `jobserve: ${message}`, event: `jobserve_${event}`, runId: run.id, jobId: extra.jobId }));
@@ -71,13 +73,20 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
     await client.open();
 
     const jobs = new Map<string, string[]>();
+    let failedSearches = 0;
     if (run.only_job) {
       const id = await client.resolve(run.only_job);
       jobs.set(id, []);
       await log("single_job", `Just one job: ${run.only_job}`, { jobId: id });
     } else for (const keyword of settings.keywords) {
       const t0 = Date.now();
-      const r = await client.search(keyword, settings.contracts_only);
+      let r;
+      try { r = await client.search(keyword, settings.contracts_only); } catch (err) {
+        // One keyword that won't search shouldn't lose the others. A refusal still stops the run.
+        if (err instanceof BlockedError || ++failedSearches === settings.keywords.length) throw err;
+        await log("search_failed", `${keyword}: ${(err as Error).message.split("\n")[0]}`, { level: "warn", data: { keyword, ms: since(t0) } });
+        continue;
+      }
       for (const id of r.ids) jobs.set(id, [...(jobs.get(id) ?? []), keyword]);
       const short = r.total > r.ids.length;
       await log("search", `${keyword}: ${r.total} ${settings.contracts_only ? "contracts" : "jobs"} in the last day${short ? `, only ${r.ids.length} listed` : ""}`, { level: short ? "warn" : "info", data: { keyword, total: r.total, listed: r.ids.length, ms: since(t0) } });
@@ -112,7 +121,6 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           continue;
         }
         add("onsite");
-        handled++;
         const earlier = await store.appliedToSameJob(id, job.title, job.agency);
         if (earlier) {
           add("already_done");
@@ -120,6 +128,22 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           await log("skipped", `${job.title}: reposted, already applied for as ${earlier}`, { jobId: id });
           continue;
         }
+
+        // Judged before the form is opened or a CV written. A job he picked by link is his own choice, so it isn't judged.
+        let fit: Screening | null = null;
+        if (settings.apply_to === "good_fit" && !run.only_job) {
+          step = "cv"; // the same AI service, so its failures count together
+          fit = await screen(job, cvs, settings.profile.clearance, confirmed, settings.confirmed_focus);
+          cvFailures = 0;
+          const pass = fit.fit >= settings.min_fit;
+          await log("screened", `${job.title}: fit ${fit.fit}, ${pass ? "suits his CVs" : `below ${settings.min_fit}, skipped`}. ${fit.reason}`, { jobId: id, data: { ...fit, min_fit: settings.min_fit } });
+          if (!pass) {
+            add("poor_fit");
+            await store.setJob(id, "skipped", { reason: `Fit ${fit.fit}: ${fit.reason}`, fit: fit.fit });
+            continue;
+          }
+        }
+        handled++;
 
         step = "form";
         const fields = await client.openForm(id);
@@ -143,14 +167,8 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
         cvFailures = 0;
         await store.recordMissingSkills(id, t.skills.missing);
         const plan = planForm(fields, settings.profile, custom);
-        await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
-        await log("cv", `${job.title}: CV tailored, ${t.changes.length} paragraphs changed, ${t.rejected.length} rejected, fit ${t.fit}`, { jobId: id, data: { fit: t.fit, fit_reason: t.fitReason, base_cv: cvs.find((c) => c.id === t.cvId)?.name, headline: t.headline, skills: t.skills, rejected: t.rejected.map((r) => r.reason) } });
-        if (settings.apply_to === "good_fit" && t.fit < FIT_THRESHOLD) {
-          add("skipped");
-          await store.setJob(id, "skipped", { reason: `Fit ${t.fit}: ${t.fitReason}` });
-          await log("skipped", `${job.title}: fit ${t.fit} is below ${FIT_THRESHOLD}`, { jobId: id });
-          continue;
-        }
+        await store.saveApplication(id, { cvId: t.cvId, fit: fit?.fit ?? t.fit, docx: t.docx, changes: t.changes, skills: t.skills, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
+        await log("cv", `${job.title}: CV tailored, ${t.changes.length} paragraphs changed, ${t.rejected.length} rejected`, { jobId: id, data: { fit: fit?.fit ?? t.fit, fit_reason: fit?.reason ?? t.fitReason, base_cv: cvs.find((c) => c.id === t.cvId)?.name, headline: t.headline, skills: t.skills, rejected: t.rejected.map((r) => r.reason) } });
 
         step = "fill";
         const wrong = await client.fill(plan, { filename, docx: t.docx });
@@ -185,6 +203,11 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           unclear = 0; add("submitted");
           await store.setJob(id, "submitted", { resultText: r.text });
           await log("submitted", `Applied: ${job.title}${job.agency ? ` (${job.agency})` : ""}`, { jobId: id, data: { ms: since(t0) } });
+          await keepCv("applied", job, t.docx);
+        } else if (r.outcome === "to_finish") {
+          unclear = 0; add("to_finish"); // a clear answer, so it doesn't count towards stopping the run
+          await store.setJob(id, "to_finish", { reason: `The recruiter has a second form for you to finish: ${r.link}`, resultText: r.text });
+          await log("to_finish", `${job.title}: JobServe's part is done, the recruiter's own form is left for Aftab`, { level: "warn", jobId: id, data: { link: r.link, text: r.text } });
           await keepCv("applied", job, t.docx);
         } else if (r.outcome === "rejected") {
           unclear++; add("rejected");

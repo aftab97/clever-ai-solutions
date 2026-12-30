@@ -10,7 +10,7 @@ if (!process.env.CHROMIUM_PATH && !process.env.PLAYWRIGHT_BROWSERS_PATH) { conso
 
 const A = "A".repeat(17) + "1", B = "B".repeat(17) + "2";
 const pad = `<!--${"x".repeat(600)}-->`;
-let submitted = "", blocked = false, changed = false, giveBack = false, looks = 0;
+let submitted = "", blocked = false, changed = false, giveBack = false, second = false, looks = 0;
 const page = (body: string) => `<!doctype html><html><head><title>JobServe</title></head><body>${body}${pad}</body></html>`;
 const q = (code: string, label: string, required: boolean, input: string) =>
   `<div class="questionblock"><span class="questionText">${label} <span class="qmand">${required ? "*" : ""}</span></span><div class="questionInput">${input.replace("NAME", `name="r$${code}_ans" id="${code}_ans"`)}</div></div>`;
@@ -45,6 +45,7 @@ const server = createServer((req, res) => {
       return res.end(JSON.stringify({ d: { JobDetailHtml: `<h1 id="positiontitle"><a id="td_jobpositionlink">React Developer</a></h1><span id="td_location_salary">London - &#163;500</span><span id="td_posted_by"><span>Posted by:</span> Example Ltd</span><div id="apply_btn"><a href="${href}">Apply</a></div><div id="md_skills"><p>React and AWS</p></div>` } }));
     }
     if (url.pathname === "/gb/en/ApplicationForm.aspx") {
+      if (req.method === "POST" && second) return html(page(`<p>Job Application first step complete. You need to finish your job application, please complete the application form provided by the recruiter by <a href="https://recruiter.example/form?x=1" target="_blank">clicking here</a> (a new browser tab will open).</p>`));
       if (req.method === "POST" && !giveBack) { submitted = body; return html(page("<p>Thank you for your application. It has been sent.</p>")); }
       return html(page(`<form id="appForm" action="${url.pathname}${url.search}" method="post" enctype="multipart/form-data">
         <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true"><label>Where did you hear about us?</label><input type="text" id="referralSource" name="referralSource"></div>
@@ -90,6 +91,13 @@ try {
   assert.match(submitted, /name="pressed"\r\n\r\nbottom/, "the lower Apply is the one pressed");
   assert.match(submitted, /name="referralSource"\r\n\r\n\r\n/, "a field nobody can see is left as it was");
   console.log("✓ form read, filled in and sent");
+
+  second = true;
+  await client.fill(planForm(await client.openForm(A), profile, {}), { filename: "x.docx", docx: Buffer.from("cv") });
+  const more = await client.submit();
+  assert.deepEqual([more.outcome, more.link], ["to_finish", "https://recruiter.example/form?x=1"]);
+  second = false;
+  console.log("✓ a recruiter's second form is spotted, with its link");
 
   // JobServe adds a field in a layout we've never seen: noticed before Apply, and explained if the form comes back.
   changed = giveBack = true;

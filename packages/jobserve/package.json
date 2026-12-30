@@ -7,7 +7,7 @@
   "types": "src/index.ts",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "tsx test/form.test.ts && tsx test/cv.test.ts && tsx test/client.test.ts"
+    "test": "tsx test/form.test.ts && tsx test/cv.test.ts && tsx test/screen.test.ts && tsx test/client.test.ts"
   },
   "dependencies": {
     "@cas/db": "workspace:*",
