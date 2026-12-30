@@ -3,7 +3,7 @@
 import { jobserve as store } from "@cas/db";
 import { FIT_THRESHOLD, missingProfile, type JobserveSettings } from "@cas/shared";
 import { BlockedError, type JobDetail, type JobserveClient } from "./client";
-import { readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
+import { outOfDate, readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
 import type { DriveCv } from "./drive";
 import { isKnown, planForm } from "./form";
 
@@ -44,8 +44,13 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
       await store.syncDriveCvs(await Promise.all(d.cvs.map(async (c) => ({ ...c, text: (await readCv(c.docx)).text }))));
       await log("cvs", `Google Drive: ${d.cvs.length} CVs starting "${settings.cv_prefix}"`, { level: d.cvs.length ? "info" : "warn", data: { cvs: d.cvs.map((c) => ({ name: c.name, modified: c.modified })) } });
     }
-    const cvs = await store.loadCvs();
-    if (!cvs.length) throw new Error(`No CVs to work from. Share the folder holding your "${settings.cv_prefix}…" files with ${account || "the service's account"}`);
+    const cvs: BaseCv[] = [];
+    for (const cv of await store.loadCvs()) {
+      const why = outOfDate(cv.text, settings.recent_employers);
+      if (why) await log("cv_ignored", `"${cv.name}" isn't used: ${why}`, { level: "warn" });
+      else cvs.push(cv);
+    }
+    if (!cvs.length) throw new Error(`No up-to-date CVs to work from. Share the folder holding your "${settings.cv_prefix}…" files with ${account || "the service's account"}`);
     const confirmed = await store.confirmedSkills();
     const custom = await store.customAnswers();
     const name = `${settings.profile.first_name} ${settings.profile.last_name}`.trim();

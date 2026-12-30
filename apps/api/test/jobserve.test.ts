@@ -35,7 +35,9 @@ assert.match((await call("POST", "/api/admin/jobserve/run")).body.error, /First 
 assert.equal((await call("PUT", "/api/admin/jobserve/settings", { run_times: ["5pm"] })).status, 400);
 assert.equal((await call("POST", "/api/admin/jobserve/cvs", { name: "x.docx", base64: "aGVsbG8=" })).status, 400);
 const profile = { ...DEFAULT_JOBSERVE_SETTINGS.profile, first_name: "Sam", last_name: "Example", email: "sam@example.com", work_status: "UK Citizen" };
-await store.addCv("React", Buffer.from("cv"), "React developer");
+const history = "Lead Feb 2025 - Present\nCapgemini\nBuilt things\nLead June 2024 - Feb 2025\nFlexera";
+await store.addCv("React", Buffer.from("cv"), history);
+await store.addCv("Old React", Buffer.from("cv"), `Travelling Jan 2025 - Present\nEurope\n${history}`);
 assert.equal((await call("PUT", "/api/admin/jobserve/settings", { profile, keywords: ["React"], enabled: true })).status, 200);
 console.log("✓ settings");
 
@@ -64,7 +66,7 @@ const client = {
   fill: async () => [], check: async () => ({ blank, unrecognised: blank }), submit: async () => { presses++; return { outcome, text: "Thank you for your application" }; },
   snapshot: async (image: boolean) => ({ url: "https://www.jobserve.com/x", title: "JobServe", text: "page text", screenshot: image ? Buffer.from("jpg") : null }),
 };
-const cvId = (await store.listCvs())[0]!.id;
+const cvId = (await store.listCvs()).find((c) => c.name === "React")!.id;
 const tailor = async () => ({ cvId, fit: 70, fitReason: "ok", docx: Buffer.from("tailored"), changes: [], rejected: [], coverLetter: "Dear Hiring Manager", headline: null, skills: { covered: ["React"], dropped: [], missing: ["Kubernetes"] } });
 const settings = await store.getJobserveSettings();
 const log = console.log; console.log = () => {};
@@ -72,6 +74,7 @@ const counts = await runJobserve(run, settings, { client, tailor });
 console.log = log;
 assert.deepEqual([counts.found, counts.onsite, counts.external, counts.test_ready, counts.needs_answer, counts.errors, counts.submitted], [4, 2, 1, 1, 1, 1, 0]);
 assert.equal(presses, 0, "test mode never presses Apply");
+assert.equal((await store.listEvents({ minutes: 60, limit: 50, level: "warn" })).filter((e) => e.event === "cv_ignored").length, 1, "the out-of-date CV isn't used");
 console.log("✓ test-mode run");
 
 // Answer the new question, switch to live: both on-site jobs are applied for, once.

@@ -38,9 +38,12 @@ and company reposted under a new id within 30 days is skipped too.
 
 Google Drive files starting "Aftab Alam CV", shared (viewer) with the job's own account (Terraform output `jobserve_account`).
 Originals are never changed. The CV whose name matches the job title is used; ties and no matches are settled on the whole advert.
-In the copy: the headline takes the advert's title; past job titles stay exactly as written in the base CV;
-the summary, skills and two newest jobs are rewritten towards the advert; older jobs are
-condensed to about two lines; formatting stays.
+A CV is only used if its newest jobs are Capgemini then Flexera (`recent_employers`) and it doesn't mention travelling.
+
+Every tailored copy has the same format, whatever the base CV looks like: Summary, Skills, Qualifications, Work History, References, one column,
+title and dates on one line, company on the next, then bullets. The headline takes the advert's title. The summary, skills and two newest jobs are
+rewritten towards the advert; older jobs are condensed to about two lines. Referees' contact details are replaced with "available on request".
+The two newest job titles use whichever title Aftab already uses for that employer in any of his CVs is closest to the advert; never the advert's own title.
 
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
 Skills adverts ask for that he hasn't got on paper are listed in the logs and summary email. Once he says where he used one, it's used from then on.
