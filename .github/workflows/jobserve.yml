@@ -52,7 +52,7 @@ jobs:
               call POST /api/admin/jobserve/run /tmp/body; jq . /tmp/out ;;
             logs) call GET "/api/ops/jobserve?redact=1&minutes=1440"; jq . /tmp/out ;;
             job) ID="$(tr -cd '0-9A-F' < /tmp/data)"; call GET "/api/ops/jobserve/jobs/$ID?redact=1"; jq . /tmp/out ;;
-            settings) call PUT /api/admin/jobserve/settings /tmp/data; echo "Saved"; jq '{enabled, mode, run_times, apply_to, contracts_only, keywords}' /tmp/out ;;
+            settings) call PUT /api/admin/jobserve/settings /tmp/data; echo "Saved"; jq '{enabled, mode, run_times, apply_to, min_fit, always_apply, contracts_only, keywords}' /tmp/out ;;
             skill) call PUT /api/admin/jobserve/skills /tmp/data; echo "Saved" ;;
             question) call PUT /api/admin/jobserve/questions /tmp/data; echo "Saved" ;;
           esac

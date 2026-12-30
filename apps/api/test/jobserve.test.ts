@@ -56,7 +56,7 @@ assert.equal(await store.claimRun(), null);
 const field = (code: string, label: string, required: boolean, options: string[] | null = null) => ({ code, name: code, label, required, options, type: options ? "select" as const : "text" as const, maxLength: null });
 const base = [field("Q0006", "Email Address", true), field("Q0133", "Select your working status in the UK", true, ["UK Citizen"]), { ...field("CV", "CV", true), type: "file" as const }];
 const J = { good: "AAAAAAAAAAAAAAAA01", ext: "AAAAAAAAAAAAAAAA02", ask: "AAAAAAAAAAAAAAAA03", bad: "AAAAAAAAAAAAAAAA04" };
-let presses = 0, outcome: "submitted" | "unconfirmed" | "rejected" = "submitted";
+let presses = 0, outcome: "submitted" | "to_finish" | "unconfirmed" | "rejected" = "submitted";
 let blank: string[] = [];
 const client = {
   open: async () => {}, close: async () => {},
@@ -64,7 +64,7 @@ const client = {
   search: async () => ({ ids: Object.values(J), total: 4 }),
   detail: async (id: string) => { if (id === J.bad) throw new Error("Job details: HTTP 500"); return { id, title: `Job ${id.slice(-2)}`, agency: "Example Ltd", locationSalary: "London", jobType: "Contract", posted: null, description: "React", applyMode: id === J.ext ? "external" as const : "onsite" as const }; },
   openForm: async (id: string) => (id === J.ask ? [...base, field("Q9999", "Do you own a van?", true, ["Yes", "No"])] : base),
-  fill: async () => [], check: async () => ({ blank, unrecognised: blank }), submit: async () => { presses++; return { outcome, text: "Thank you for your application" }; },
+  fill: async () => [], check: async () => ({ blank, unrecognised: blank }), submit: async () => { presses++; return { outcome, text: "Thank you for your application", link: "https://recruiter.example/form" }; },
   snapshot: async (image: boolean) => ({ url: "https://www.jobserve.com/x", title: "JobServe", text: "page text", screenshot: image ? Buffer.from("jpg") : null }),
 };
 const cvId = (await store.listCvs()).find((c) => c.name === "React")!.id;
@@ -131,6 +131,37 @@ assert.equal((await runWith({ contracts_only: false }, tailor)).test_ready, 5);
 client.detail = detail;
 console.log("✓ single job, run limit, AI limit, contracts only");
 
+// Good fits only: judged before the form is opened, and one failed search doesn't lose the rest.
+await sql`delete from jobserve_jobs`;
+{
+  const { search, openForm } = client, opened: string[] = [];
+  client.search = (async (k: string) => { if (k === "Broken") throw new Error("JobServe didn't apply the keyword"); return { ids: batch, total: 5 }; }) as typeof search;
+  client.openForm = async (id: string) => { opened.push(id); return base; };
+  client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: `Fit ${id}` });
+  const screen = async (j: { id: string }) => ({ fit: j.id === batch[0] ? 85 : j.id === batch[1] ? 60 : 20, reason: "Different kind of role", role: "x", blocker: null, direct: [], transferable: [], missing: [] });
+  const picky = async (extra: object, link: string | null = null) => { await startRun({ ...settings, mode: "test" }, null, async () => {}, link); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, { ...settings, apply_to: "good_fit", always_apply: [], ...extra }, { client, tailor, screen }); } finally { console.log = log; } };
+  const r = await picky({ keywords: ["Broken", "React"] });
+  assert.deepEqual([r.test_ready, r.poor_fit, opened], [2, 3, batch.slice(0, 2)]);
+  const jobs = await store.listJobs({ limit: 10 });
+  assert.deepEqual([jobs.find((j) => j.jobserve_id === batch[0])!.fit, jobs.find((j) => j.jobserve_id === batch[4])!.reason], [85, "Fit 20: Different kind of role"]);
+  assert.match(jobserveRunEmail((await store.listRuns(1))[0]!, jobs, []).text, /not a close match[\s\S]*Fit 20/i);
+  assert.equal((await picky({}, batch[4]!)).test_ready, 1, "a job he picks himself isn't judged");
+  // A title naming one of his must-apply skills goes ahead without being scored, and those words are searched for too.
+  await sql`delete from jobserve_jobs`;
+  const searched: string[] = [];
+  client.search = (async (k: string) => { searched.push(k); return { ids: batch, total: 5 }; }) as typeof search;
+  client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: id === batch[3] ? "AWS Developer" : id === batch[4] ? "Azure Project Manager" : `Fit ${id}` });
+  const w = await picky({ keywords: ["AI", "aws"], always_apply: ["AWS", "Azure"] });
+  assert.deepEqual([w.test_ready, w.title_match, w.poor_fit, searched], [3, 1, 2, ["AI", "aws", "Azure"]]);
+  client.search = (async () => { throw new Error("JobServe didn't apply the keyword"); }) as typeof search;
+  await picky({ keywords: ["Broken"] });
+  assert.equal((await store.listRuns(1))[0]!.status, "failed", "but if no search works, the run says so");
+  Object.assign(client, { search, openForm, detail });
+}
+assert.equal((await call("PUT", "/api/admin/jobserve/settings", { min_fit: 101 })).status, 400);
+assert.equal((await call("PUT", "/api/admin/jobserve/settings", { min_fit: 55 })).body.min_fit, 55);
+console.log("✓ good fits only");
+
 // Skills he doesn't have on paper are listed, and only usable once he says where he used them.
 assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true })).status, 400);
 assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true, where_used: "Example Ltd" })).status, 200);
@@ -153,6 +184,19 @@ outcome = "submitted";
 assert.equal((await go()).submitted, 1, "a form that came back wasn't sent, so it's tried again");
 assert.deepEqual((await store.recordQuestions(J.good, [{ ...field("Q0133", "Select your working status in the UK", true, ["UK Citizen", "Something new"]), known: true }])).map((x) => x.what), ["options changed"]);
 console.log("✓ form changes and returned forms");
+
+// The recruiter's own second form: his to finish, never retried, and no reason to stop the run.
+await sql`delete from jobserve_jobs`;
+outcome = "to_finish"; presses = 0;
+client.search = async () => ({ ids: batch, total: 5 });
+client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: `Finish ${id}` });
+c = await go();
+assert.deepEqual([c.to_finish, presses, (await store.listRuns(1))[0]!.status], [5, 5, "done"]);
+assert.match(jobserveRunEmail((await store.listRuns(1))[0]!, await store.listJobs({ limit: 10 }), []).text, /Finish these yourself[\s\S]*https:\/\/recruiter\.example\/form/);
+await go();
+assert.equal(presses, 5, "never sent twice");
+client.detail = detail;
+console.log("✓ second forms are left for him");
 
 // Unclear results stop the run after three in a row and aren't retried.
 await sql`delete from jobserve_jobs`;

@@ -110,7 +110,7 @@ export async function settledJobs(ids: string[], mode: "test" | "live", pickedBy
   if (!ids.length) return new Set();
   const rows = await db()<{ jobserve_id: string }[]>`
     select jobserve_id from jobserve_jobs where jobserve_id = any(${ids})
-      and (status in ('submitting', 'submitted', 'unconfirmed') or not ${pickedByHand} and ((status = 'skipped' and apply_mode = 'external')
+      and (status in ('submitting', 'submitted', 'to_finish', 'unconfirmed') or not ${pickedByHand} and ((status = 'skipped' and apply_mode = 'external')
         or (status in ('error', 'rejected') and attempts >= 3) or (${mode} = 'test' and status = 'test_ready')))`;
   return new Set(rows.map((r) => r.jobserve_id));
 }
@@ -119,7 +119,7 @@ export async function settledJobs(ids: string[], mode: "test" | "live", pickedBy
 export async function appliedToSameJob(id: string, title: string, agency: string | null): Promise<string | null> {
   const rows = await db()<{ jobserve_id: string }[]>`
     select jobserve_id from jobserve_jobs where jobserve_id <> ${id} and lower(title) = lower(${title}) and lower(coalesce(agency, '')) = lower(${agency ?? ""})
-      and status in ('submitting', 'submitted', 'unconfirmed') and applied_at > now() - interval '30 days' limit 1`;
+      and status in ('submitting', 'submitted', 'to_finish', 'unconfirmed') and applied_at > now() - interval '30 days' limit 1`;
   return rows[0]?.jobserve_id ?? null;
 }
 
@@ -131,8 +131,8 @@ export async function saveJob(j: { id: string; runId: string; title: string; age
       job_type = excluded.job_type, posted = excluded.posted, description = excluded.description, apply_mode = excluded.apply_mode, keywords = excluded.keywords, updated_at = now()`;
 }
 
-export async function setJob(id: string, status: JobserveJobStatus, f: { reason?: string | null; resultText?: string; addAttempt?: boolean } = {}) {
-  await db()`update jobserve_jobs set status = ${status}, reason = ${f.reason ?? null}, result_text = coalesce(${f.resultText ?? null}, result_text),
+export async function setJob(id: string, status: JobserveJobStatus, f: { reason?: string | null; resultText?: string; addAttempt?: boolean; fit?: number } = {}) {
+  await db()`update jobserve_jobs set status = ${status}, reason = ${f.reason ?? null}, result_text = coalesce(${f.resultText ?? null}, result_text), fit = coalesce(${f.fit ?? null}, fit),
     attempts = attempts + ${f.addAttempt ? 1 : 0}, applied_at = case when ${status} = 'submitting' then now() else applied_at end, updated_at = now() where jobserve_id = ${id}`;
 }
 

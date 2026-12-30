@@ -21,8 +21,10 @@ export function jobserveRunEmail(run: JobserveRun, jobs: JobserveJob[], unanswer
         { label: "Jobs found", value: String(n("found")) },
         { label: "On JobServe", value: `${n("onsite")} (${n("external")} skipped: other sites)` },
         { label: "Already done", value: String(n("already_done")) },
+        { label: "Not a close match", value: String(n("poor_fit")) },
         { label: "Not applied for", value: String(n("needs_answer") + n("rejected") + n("unconfirmed") + n("errors")) },
       ]),
+      ...list("Finish these yourself: the recruiter has a second form", by("to_finish").map((j) => `${line(j)}: ${j.reason?.match(/https?:\S+/)?.[0] ?? "open it on JobServe"}`)),
       ...list("Questions that need your answer", unanswered.map((q) => `${q.label}${q.options ? ` (${q.options.join(" / ")})` : ""}`)),
       ...list("JobServe's forms have changed", formChanges),
       ...list("Not applied for, and why", jobs.filter((j) => ["needs_answer", "rejected", "error"].includes(j.status)).map((j) => `${line(j)}: ${j.reason ?? ""}`)),
@@ -30,6 +32,7 @@ export function jobserveRunEmail(run: JobserveRun, jobs: JobserveJob[], unanswer
       ...list("Applied for", by("submitted").map(line)),
       ...list("Not confirmed: check these on JobServe", by("unconfirmed").map(line)),
       ...list("Ready (test mode, not sent)", by("test_ready").map(line)),
+      ...list("Skipped: not a close match for your CVs", by("skipped").filter((j) => /^Fit \d/.test(j.reason ?? "")).map((j) => `${line(j)}: ${j.reason}`)),
       ...(jobs.length ? [] : [para("No new jobs were processed.")]),
     ],
   });

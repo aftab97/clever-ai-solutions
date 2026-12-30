@@ -27,8 +27,12 @@ export interface JobserveSettings {
   /** London times, "HH:MM". */
   run_times: string[];
   keywords: string[];
-  /** all = every job that takes applications on JobServe itself; good_fit = only those scoring FIT_THRESHOLD or more. */
+  /** all = every job that takes applications on JobServe itself; good_fit = only those that suit his CVs (see min_fit). */
   apply_to: "all" | "good_fit";
+  /** With good_fit: the lowest score, 0 to 100, to apply for. Close experience (Azure for an AWS job) counts nearly in full. */
+  min_fit: number;
+  /** With good_fit: a job whose title names one of these is applied for whatever it scores. They're searched for as well as `keywords`. */
+  always_apply: string[];
   /** Only jobs JobServe lists as "Contract". Jobs picked by hand with a link are done whatever their type. */
   contracts_only: boolean;
   /** Most new jobs to deal with in one run; null = no limit. The rest wait for the next run. */
@@ -43,7 +47,6 @@ export interface JobserveSettings {
 }
 
 export const JOBSERVE_SETTING_KEY = "jobserve";
-export const FIT_THRESHOLD = 60;
 
 export const NOTICE_OPTIONS = ["Immediate", "1 Week", "2 Weeks", "3 Weeks", "1 Month", "3 Months", ">3 Months"];
 export const WORK_STATUS_OPTIONS = [
@@ -60,6 +63,8 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   run_times: ["12:00", "16:00"],
   keywords: ["AI", "AWS", "React", "Azure", "GCP", "NodeJS", "Node"],
   apply_to: "all",
+  min_fit: 60,
+  always_apply: ["AWS", "Azure", "GCP", "React", "NodeJS", "Node.js", "Frontend", "Full Stack", "Fullstack", "AWS Solutions Architect", "AI Developer", "AI Engineer", "AI Solutions Architect", "AI Architect", "AI Software Engineer"], // asked for by Aftab, 30 Dec 2026
   contracts_only: true, // asked for by Aftab, 30 Dec 2026
   max_per_run: null,
   cv_prefix: "Aftab Alam CV",
@@ -72,9 +77,9 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   },
 };
 
-export type JobserveJobStatus = "found" | "skipped" | "needs_answer" | "test_ready" | "submitting" | "submitted" | "unconfirmed" | "rejected" | "error";
+export type JobserveJobStatus = "found" | "skipped" | "needs_answer" | "test_ready" | "submitting" | "submitted" | "to_finish" | "unconfirmed" | "rejected" | "error";
 /** Jobs that should have been applied for and weren't, or might not have been. */
-export const PROBLEM_STATUSES: JobserveJobStatus[] = ["needs_answer", "rejected", "unconfirmed", "error"];
+export const PROBLEM_STATUSES: JobserveJobStatus[] = ["needs_answer", "to_finish", "rejected", "unconfirmed", "error"];
 
 export interface JobserveRun {
   id: string; slot: string | null; mode: "test" | "live"; only_job: string | null; status: "queued" | "running" | "done" | "blocked" | "failed";
