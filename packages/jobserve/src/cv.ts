@@ -1,6 +1,5 @@
 // Tailors a copy of a base CV (.docx) to one job: summary, skills and the two newest jobs are rewritten towards the advert,
-// older jobs are condensed to about two lines, and the headline takes the advert's title. Past job titles stay as they are, with a
-// confirmed focus in brackets on the two newest ("Technical Lead (AWS Development)"). Employers, dates
+// older jobs are condensed to about two lines, and the headline takes the advert's title. Past job titles, employers, dates
 // and layout can't change. Every rewrite is checked in code: anything naming a skill, product or number that isn't in the CV
 // or confirmed by Aftab is thrown away and the original kept. A tailored CV must never claim something untrue; skills it
 // lacks are reported so he can confirm the ones he has.
@@ -56,7 +55,7 @@ export function replaceParagraph(xml: string, text: string): string {
   });
 }
 
-export interface DocEdit { changes: Pick<CvChange, "index" | "after">[]; titles?: { index: number; from: string; to: string }[]; remove?: number[]; headline?: string | null }
+export interface DocEdit { changes: Pick<CvChange, "index" | "after">[]; remove?: number[]; headline?: string | null }
 
 /** Edits a copy of the CV. `headline` replaces the text in brackets after the name, e.g. "Aftab Alam (React Developer)". */
 export async function applyChanges(docx: Buffer, edit: DocEdit): Promise<Buffer> {
@@ -71,8 +70,6 @@ export async function applyChanges(docx: Buffer, edit: DocEdit): Promise<Buffer>
   zip.file("word/document.xml", xml.replace(PARA, (p) => {
     i++;
     if (remove.has(i) && !p.includes("<w:sectPr")) return "";
-    const title = edit.titles?.find((x) => x.index === i);
-    if (title) return replaceInside(p, title.from, title.to);
     const t = after.get(i);
     return t !== undefined ? replaceParagraph(p, t) : i < 4 ? head(p) : p;
   }));
@@ -134,23 +131,6 @@ export function unsupported(text: string, cvText: string, adText = "", allow = "
   return null;
 }
 
-const hasWord = (text: string, w: string) => new RegExp(`(^|[^A-Za-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9])`, "i").test(text);
-
-/**
- * What to put in brackets after a real job title: "AWS Development" for an AWS Developer advert. Only confirmed kinds of work,
- * from the advert's title first, then its text, then the search that found it, so every job found gets one. Two at most.
- * The title itself never changes.
- */
-export function focusFor(job: Pick<JobDetail, "title" | "description">, confirmed: string[], foundBy: string[] = []): string | null {
-  const inTitle = confirmed.filter((f) => hasWord(job.title, f));
-  const inText = confirmed.filter((f) => hasWord(job.description, f));
-  const bySearch = confirmed.filter((f) => foundBy.some((k) => k.toLowerCase() === f.toLowerCase()));
-  const picked = (inTitle.length ? inTitle : inText.length ? inText : bySearch).slice(0, 2);
-  if (!picked.length) return null;
-  const kind = !inTitle.length ? "" : /develop/i.test(job.title) ? " Development" : /engineer/i.test(job.title) ? " Engineering" : "";
-  return picked.join(" and ") + kind;
-}
-
 /** A skill adverts ask for that isn't in the CV. Aftab says once whether he has it; only then may it be used. */
 export interface ConfirmedSkill { skill: string; where_used: string }
 
@@ -160,7 +140,7 @@ const schema = z.object({
   fit: z.number().describe("0-100: how well the candidate's real experience matches the job's must-haves"),
   fit_reason: z.string().describe("One short sentence"),
   requirements: z.array(z.object({ skill: z.string().describe("One named skill, tool, method or type of experience, 1 to 4 words"), must_have: z.boolean(), in_cv: z.boolean() })).describe("Everything the advert asks for"),
-  roles: z.array(z.object({ heading: z.number().describe("Paragraph number of the job title line"), title: z.string().describe("Just the job title, copied exactly from that line"), details: z.array(z.number()).describe("Paragraph numbers of that job's description lines, in order") })).describe("Every job in the work history, newest first"),
+  roles: z.array(z.object({ heading: z.number().describe("Paragraph number of the job title line"), details: z.array(z.number()).describe("Paragraph numbers of that job's description lines, in order") })).describe("Every job in the work history, newest first"),
   edits: z.array(z.object({ paragraph: z.number(), text: z.string() })).describe("Rewrites for the summary, the skills section and the two newest jobs only"),
   older_roles: z.array(z.object({ heading: z.number(), text: z.string() })).describe(`For every job before the two newest: its description condensed into one passage of at most ${MAX_OLD_ROLE} characters`),
   cover_letter: z.string().describe("80 to 130 words, plain text, no placeholders"),
@@ -221,7 +201,7 @@ export const fallbackLetter = (job: JobDetail, name: string) =>
 
 const hasPhrase = (text: string, skill: string) => { const set = wordSet(text); return skill.split(/[\s/]+/).filter(Boolean).every((w) => mentions(set, w)); };
 
-export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[] = [], focus: string[] = [], foundBy: string[] = [], m?: Model): Promise<Tailored> {
+export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[] = [], focus: string[] = [], m?: Model): Promise<Tailored> {
   const using = m ?? (await model());
   const base = await chooseCv(job, cvs, using);
   const { paragraphs, text } = await readCv(base.docx);
@@ -236,12 +216,8 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
     const problem = (s: string) => { const bad = unsupported(s, known, job.description); return bad ? `"${bad}" isn't in your CV or confirmed skills` : null; };
     // Trust the model's reading of the layout only where it holds up: headings in order, details directly below their heading.
     const roles = output.roles.filter((r, i, all) => paragraphs[r.heading]?.text && (i === 0 || r.heading > all[i - 1]!.heading))
-      .map((r, i, all) => ({ heading: r.heading, title: r.title.trim(), details: r.details.filter((d) => d > r.heading && d < (all[i + 1]?.heading ?? paragraphs.length) && paragraphs[d]?.text) }));
+      .map((r, i, all) => ({ heading: r.heading, details: r.details.filter((d) => d > r.heading && d < (all[i + 1]?.heading ?? paragraphs.length) && paragraphs[d]?.text) }));
     const older = roles.slice(2);
-    const bracket = focusFor(job, focus, foundBy);
-    const titles = !bracket ? [] : roles.slice(0, 2)
-      .filter((r) => r.title.length > 3 && !r.title.includes("(") && paragraphs[r.heading]!.text.includes(r.title) && !hasWord(r.title, bracket.split(" ")[0]!))
-      .map((r) => ({ index: r.heading, from: r.title, to: `${r.title} (${bracket})` }));
     const locked = new Set(older.flatMap((r) => [r.heading, ...r.details]));
     for (const e of output.edits) {
       const p = paragraphs[e.paragraph], after = clean(e.text);
@@ -260,13 +236,13 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
       changes.push({ index: into, before: total, after });
       remove.push(...r.details.filter((d) => d !== into));
     }
-    const final = paragraphs.filter((p) => !remove.includes(p.index)).map((p) => { const t = titles.find((x) => x.index === p.index); return t ? p.text.replace(t.from, t.to) : changes.find((c) => c.index === p.index)?.after ?? p.text; }).join("\n");
+    const final = paragraphs.filter((p) => !remove.includes(p.index)).map((p) => changes.find((c) => c.index === p.index)?.after ?? p.text).join("\n");
     // Checked in code, not taken from the model: which of the advert's skills are in the finished CV?
     const asked = output.requirements.map((r) => ({ skill: r.skill.trim(), must: r.must_have, claimed: r.in_cv })).filter((r) => r.skill);
     const covered = asked.filter((r) => hasPhrase(final, r.skill)).map((r) => r.skill);
     const dropped = asked.filter((r) => !hasPhrase(final, r.skill) && hasPhrase(known, r.skill)).map((r) => r.skill);
     const missing = asked.filter((r) => !hasPhrase(known, r.skill) && !r.claimed).map((r) => r.skill);
-    return { output, changes, titles, remove, rejected, covered, dropped, missing };
+    return { output, changes, remove, rejected, covered, dropped, missing };
   };
 
   let r = await attempt("");
@@ -284,8 +260,8 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
   const headline = headlineFor(job.title);
   return {
     cvId: base.id, fit: Math.max(0, Math.min(100, Math.round(r.output.fit))), fitReason: r.output.fit_reason, headline,
-    docx: await applyChanges(base.docx, { changes: r.changes, titles: r.titles, remove: r.remove, headline }),
-    changes: [...r.titles.map((t) => ({ index: t.index, before: t.from, after: t.to })), ...r.changes], rejected: r.rejected, coverLetter,
+    docx: await applyChanges(base.docx, { changes: r.changes, remove: r.remove, headline }),
+    changes: r.changes, rejected: r.rejected, coverLetter,
     skills: { covered: r.covered, dropped: r.dropped, missing: r.missing },
   };
 }

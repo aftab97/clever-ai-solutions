@@ -31,7 +31,7 @@ export interface JobserveSettings {
   apply_to: "all" | "good_fit";
   /** Google Drive files whose name starts with this are the base CVs. */
   cv_prefix: string;
-  /** Kinds of work Aftab has confirmed he did in both of his two newest jobs. Shown in brackets after those job titles when an advert asks for them. */
+  /** Kinds of work Aftab has confirmed he did in both of his two newest jobs. They can be used in the skills section and those jobs' bullets. */
   confirmed_focus: string[];
   profile: JobserveProfile;
 }

@@ -11,7 +11,7 @@ export interface RunDeps {
   client: Pick<JobserveClient, "open" | "close" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
   /** Reads the base CVs from Google Drive. Left out in tests: the stored copies are used. */
   drive?: (prefix: string) => Promise<{ cvs: DriveCv[]; email: string }>;
-  tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[], focus: string[], foundBy: string[]) => Promise<Tailored>;
+  tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[], focus: string[]) => Promise<Tailored>;
 }
 
 /** Stop if this many applications in a row end without a clear confirmation: something about the site has changed. */
@@ -110,7 +110,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
         }
 
         step = "cv";
-        const t = await tailor(job, cvs, name, confirmed, settings.confirmed_focus, keywords);
+        const t = await tailor(job, cvs, name, confirmed, settings.confirmed_focus);
         await store.recordMissingSkills(id, t.skills.missing);
         const plan = planForm(fields, settings.profile, custom, t.coverLetter);
         await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, coverLetter: t.coverLetter, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
