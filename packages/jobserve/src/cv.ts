@@ -1,5 +1,5 @@
 // Tailors a copy of a base CV (.docx) to one job: summary, skills and the two newest jobs are rewritten towards the advert,
-// older jobs are condensed to about two lines, and the headline takes the advert's title. Past job titles only ever
+// older jobs are cut to two bullets, and the headline takes the advert's title. Past job titles only ever
 // change to another title Aftab uses for that employer in his own CVs. Employers, dates and layout can't change. Every rewrite is checked in code: anything naming a skill, product or number that isn't in the CV
 // or confirmed by Aftab is thrown away and the original kept. A tailored CV must never claim something untrue; skills it
 // lacks are reported so he can confirm the ones he has.
@@ -11,7 +11,7 @@ import type { JobDetail } from "./client";
 
 export interface CvParagraph { index: number; text: string; editable: boolean; /** With tabs kept, to tell a job title from its date. */ tabbed: string }
 /** One job in the work history, found from its date line. */
-export interface CvRole { heading: number; title: string; date: string; employer: string; /** The employer's own line, or null when it shares the title's line. */ company: number | null; details: number[] }
+export interface CvRole { heading: number; title: string; date: string; employer: string; /** The employer's own line, or null when it shares the title's line. */ company: number | null; details: number[]; /** Replaces the bullets when set (older jobs). */ bullets?: string[] }
 export interface BaseCv { id: string; name: string; docx: Buffer; text: string }
 export interface CvChange { index: number; before: string; after: string }
 export interface Tailored { cvId: string; fit: number; fitReason: string; docx: Buffer; changes: CvChange[]; rejected: { after: string; reason: string }[]; coverLetter: string; headline: string | null;
@@ -184,7 +184,7 @@ function layout(xml: string, paras: string[], roles: CvRole[]): string | null {
   add("Qualifications", section("Qualifications").map((i) => restyle(paras[i]!, "", 20)));
   add("Work History", roles.flatMap((r, n) => [
     ...(n ? [blank()] : []), titleLine(r), line(r.employer, "<w:keepNext/>"),
-    ...r.details.filter((d) => paras[d]).map((d) => restyle(paras[d]!, jobBullet + BULLET, 20)),
+    ...(r.bullets ?? r.details.filter((d) => paras[d])).map((d) => restyle(typeof d === "number" ? paras[d]! : replaceParagraph(xml.match(PARA)![r.details[0]!]!, d), jobBullet + BULLET, 20)),
   ]));
   add("References", section("References").map((i) => restyle(paras[i]!, "", 20)));
   // The first section's settings hold the page size and header; the column breaks after it go.
@@ -249,14 +249,14 @@ export function unsupported(text: string, cvText: string, adText = "", allow = "
 /** A skill adverts ask for that isn't in the CV. Aftab says once whether he has it; only then may it be used. */
 export interface ConfirmedSkill { skill: string; where_used: string }
 
-const MAX_OLD_ROLE = 190; // about two lines at the CV's font size
+const MAX_OLD_BULLET = 85; // jobs before the two newest get two bullets of one line each
 
 const schema = z.object({
   fit: z.number().describe("0-100: how well the candidate's real experience matches the job's must-haves"),
   fit_reason: z.string().describe("One short sentence"),
   requirements: z.array(z.object({ skill: z.string().describe("One named skill, tool, method or type of experience, 1 to 4 words"), must_have: z.boolean(), in_cv: z.boolean() })).describe("Everything the advert asks for"),
   edits: z.array(z.object({ paragraph: z.number(), text: z.string() })).describe("Rewrites for the summary, the skills section and the two newest jobs only"),
-  older_roles: z.array(z.object({ job: z.number().describe("Its JOB number"), text: z.string() })).describe(`For every job marked CONDENSE: its description condensed into one passage of at most ${MAX_OLD_ROLE} characters`),
+  older_roles: z.array(z.object({ job: z.number().describe("Its JOB number"), bullets: z.array(z.string()).describe(`Exactly two, at most ${MAX_OLD_BULLET} characters each`) })).describe("Every job marked CONDENSE"),
   cover_letter: z.string().describe("80 to 130 words, plain text, no placeholders"),
 });
 
@@ -264,7 +264,7 @@ const SYSTEM = `You tailor a real person's CV to one job advert. British English
 What to do:
 - List every skill the advert asks for. Each one that the CV or the confirmed skills back up must be clearly visible in the tailored CV, in the skills section or the two newest jobs, using the advert's own word for it.
 - Rewrite the bullets of the two newest jobs so what matters to this advert comes first. Keep each about the same length and keep the number of bullets.
-- Condense each older job to one passage of about two lines.
+- Cut each job marked CONDENSE to exactly two short bullets. The reader only needs the gist: pick what best supports the advert's job title, most relevant first, and leave the rest out.
 Hard rules:
 - Use only facts in the CV or the confirmed skills. Never add a skill, tool, employer, qualification, clearance, number or year that isn't there, even if the advert asks for it. Put those in requirements with in_cv false instead.
 - A confirmed skill may only be placed where its note says it was used.
@@ -322,8 +322,7 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
   const roles = workHistory(paragraphs), older = roles.slice(2);
   const others = await Promise.all(cvs.map(async (c) => workHistory((await readCv(c.docx)).paragraphs)));
   const titles = roles.slice(0, 2).map((x) => ({ index: x.heading, title: ownTitle(x, others, job.title), date: x.date, was: x.title })).filter((t) => t.title !== t.was);
-  const long = (x: CvRole) => x.details.map((d) => paragraphs[d]!.text).join(" ").length > MAX_OLD_ROLE;
-  const label = (i: number) => { const n = roles.findIndex((x) => x.heading === i); return n < 0 ? "" : ` JOB ${n + 1}${n > 1 && long(roles[n]!) ? " CONDENSE" : ""}`; };
+  const label = (i: number) => { const n = roles.findIndex((x) => x.heading === i); return n < 0 ? "" : ` JOB ${n + 1}${n > 1 && roles[n]!.details.length ? " CONDENSE" : ""}`; };
   // Referees' names, numbers and emails don't belong in dozens of applications.
   const refs = paragraphs.find((p) => /^references?\s*:?$/i.test(p.text))?.index;
   const afterRefs = refs === undefined ? [] : paragraphs.filter((p) => p.index > refs && p.text);
@@ -334,7 +333,7 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
 
   const attempt = async (extra: string) => {
     const { output } = await generateText({ ...common(using), abortSignal: AbortSignal.timeout(180_000), output: Output.object({ schema, name: "tailored_cv" }), system: SYSTEM, prompt: prompt + extra });
-    const changes: CvChange[] = [], remove: number[] = [], rejected: Tailored["rejected"] = [];
+    const failed: string[] = [], changes: CvChange[] = [], remove: number[] = [], rejected: Tailored["rejected"] = [];
     const clean = (s: string) => s.replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
     const problem = (s: string) => { const bad = unsupported(s, known, job.description); return bad ? `"${bad}" isn't in your CV or confirmed skills` : null; };
     const locked = new Set(older.flatMap((r) => [r.heading, ...r.details]));
@@ -345,15 +344,15 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
       if (why) rejected.push({ after, reason: why });
       else changes.push({ index: p.index, before: p.text, after });
     }
+    const bullets = new Map<number, string[]>();
     for (const r of older) {
-      const total = r.details.map((d) => paragraphs[d]!.text).join(" ");
-      if (!r.details.length || !long(r)) continue;
-      const after = clean(output.older_roles.find((o) => o.job === roles.indexOf(r) + 1)?.text ?? "");
-      const why = !after ? "no condensed version" : problem(after) ?? (after.length > MAX_OLD_ROLE + 20 ? "longer than two lines" : null);
-      const into = r.details.find((d) => paragraphs[d]!.editable);
-      if (why || into === undefined) { rejected.push({ after: after || paragraphs[r.heading]!.text, reason: why ?? "couldn't edit that job" }); continue; }
-      changes.push({ index: into, before: total, after });
-      remove.push(...r.details.filter((d) => d !== into));
+      if (!r.details.length) continue;
+      const two = (output.older_roles.find((o) => o.job === roles.indexOf(r) + 1)?.bullets ?? []).map((b) => clean(b).replace(/\.$/, "")).filter(Boolean).slice(0, 2);
+      const why = two.length < 2 ? "not two bullets" : two.map(problem).find(Boolean) ?? (two.some((b) => b.length > MAX_OLD_BULLET + 5) ? "bullets too long" : null);
+      if (why) { rejected.push({ after: `${r.employer}: ${two.join(" / ")}`, reason: why }); failed.push(`${r.employer} (${why})`); continue; }
+      bullets.set(r.heading, two);
+      changes.push({ index: r.details[0]!, before: r.details.map((d) => paragraphs[d]!.text).join(" "), after: two.join(". ") });
+      remove.push(...r.details.slice(1));
     }
     if (referees.length) {
       changes.push({ index: referees[0]!.index, before: "(referees' details)", after: "References available on request" });
@@ -365,14 +364,16 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
     const covered = asked.filter((r) => hasPhrase(final, r.skill)).map((r) => r.skill);
     const dropped = asked.filter((r) => !hasPhrase(final, r.skill) && hasPhrase(known, r.skill)).map((r) => r.skill);
     const missing = asked.filter((r) => !hasPhrase(known, r.skill) && !r.claimed).map((r) => r.skill);
-    return { output, changes, remove, rejected, covered, dropped, missing };
+    return { output, changes, bullets, failed, remove, rejected, covered, dropped, missing };
   };
 
   let r = await attempt("");
-  if (r.dropped.length) {
-    const again = await attempt(`\n\nYour last version left out these skills, which the CV or confirmed skills do support. Work them in: ${r.dropped.join(", ")}`);
-    if (again.dropped.length < r.dropped.length) r = again;
+  if (r.dropped.length || r.failed.length) {
+    const again = await attempt(`\n\nFix these in your last version.${r.dropped.length ? ` Skills left out that the CV or confirmed skills support, to work in: ${r.dropped.join(", ")}.` : ""}${r.failed.length ? ` Older jobs whose two bullets weren't usable: ${r.failed.join("; ")}.` : ""}`);
+    if (again.dropped.length + again.failed.length < r.dropped.length + r.failed.length) r = again;
   }
+  // An older job with no usable summary still isn't sent in full: its first two bullets stand in.
+  for (const x of older) if (!r.bullets.has(x.heading) && x.details.length > 2) r.remove.push(...x.details.slice(2));
 
   let coverLetter = r.output.cover_letter.replace(/[–—]/g, "-").trim();
   const letterProblem = unsupported(coverLetter, known, job.description, `${job.title} ${job.agency ?? ""} ${name} Dear Hiring Manager Sir Madam Kind Regards Yours Sincerely Faithfully I I'm I've I'd CV`);
@@ -383,7 +384,7 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
   const headline = headlineFor(job.title);
   return {
     cvId: base.id, fit: Math.max(0, Math.min(100, Math.round(r.output.fit))), fitReason: r.output.fit_reason, headline,
-    docx: await applyChanges(base.docx, { changes: r.changes, roles: roles.map((x) => ({ ...x, title: titles.find((t) => t.index === x.heading)?.title ?? x.title })), remove: r.remove, headline }),
+    docx: await applyChanges(base.docx, { changes: r.changes, roles: roles.map((x) => ({ ...x, title: titles.find((t) => t.index === x.heading)?.title ?? x.title, bullets: r.bullets.get(x.heading) })), remove: r.remove, headline }),
     changes: [...titles.map((t) => ({ index: t.index, before: t.was, after: t.title })), ...r.changes], rejected: r.rejected, coverLetter,
     skills: { covered: r.covered, dropped: r.dropped, missing: r.missing },
   };

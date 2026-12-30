@@ -95,7 +95,7 @@ const reply = (firstBullet: string) => ({
     { paragraph: 3, text: "Head of Engineering, Example Travel Limited" },
     { paragraph: 5, text: firstBullet },
   ],
-  older_roles: [{ job: 3, text: "Built React product pages, automated tests and accessibility fixes for a large retail business." }],
+  older_roles: [{ job: 3, bullets: ["Built the product pages in React for a large retail business", "Wrote automated tests and fixed accessibility problems."] }],
   cover_letter: "Dear Hiring Manager,\n\nI hold SC clearance and would like to apply.\n\nKind regards,\nSam Example",
 });
 let asks = 0;
@@ -108,7 +108,7 @@ assert.deepEqual(t.changes.map((c) => c.index), [1, 5, 11], "summary, newest job
 const out = (await xmlOf(t.docx)).replace(/<\/w:p>/g, "\n").replace(/<[^>]+>/g, "");
 assert.ok(!/Kubernetes|Head of Engineering|SC clearance/.test(out));
 assert.match(out, /Technical Lead\s*Feb 2025 - Present\nExample Travel Limited/);
-assert.equal(out.split("Example Retail Limited")[1]!.split("\n").filter(Boolean).length, 1, "the older job is one short passage");
+assert.equal(out.split("Example Retail Limited")[1]!.split("\n").filter(Boolean).length, 2, "the older job is two short bullets");
 assert.match(t.coverLetter, /apply for the React Developer role/, "an untrue letter is replaced with a plain one");
 console.log("✓ tailoring");
 

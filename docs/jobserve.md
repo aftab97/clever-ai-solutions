@@ -42,7 +42,7 @@ A CV is only used if its newest jobs are Capgemini then Flexera (`recent_employe
 
 Every tailored copy has the same format, whatever the base CV looks like: Summary, Skills, Qualifications, Work History, References, one column,
 title and dates on one line, company on the next, then bullets. The headline takes the advert's title. The summary, skills and two newest jobs are
-rewritten towards the advert; older jobs are condensed to about two lines. Referees' contact details are replaced with "available on request".
+rewritten towards the advert; every job after the two newest is cut to two one-line bullets that suit the title. Referees' contact details are replaced with "available on request".
 The two newest job titles use whichever title Aftab already uses for that employer in any of his CVs is closest to the advert; never the advert's own title.
 
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
