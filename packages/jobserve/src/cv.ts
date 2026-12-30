@@ -313,31 +313,7 @@ export async function chooseCv(job: JobDetail, all: BaseCv[], m?: Model): Promis
 export const fallbackLetter = (job: JobDetail, name: string) =>
   `Dear Hiring Manager,\n\nI would like to apply for the ${job.title} role. My CV is attached and sets out my relevant experience.\n\nI would welcome the chance to discuss the role.\n\nKind regards,\n${name}`;
 
-const stem = (w: string) => { const k = key(w).replace(/(?<=...)s$/, ""); return k.length > 4 ? k.replace(/(abilit(y|ies)|ations?|ures?|able|ible|ing|ed|es|s|e)$/, "") || k : k; };
-const wordsOf = (text: string) => text.split(/[^A-Za-z0-9+#.]+/).map(stem).filter(Boolean);
-
-/** Is this skill really in the text? Its words must stand close together on one line: "feature-branch" in one job and
- *  "engineering" in another don't make "feature engineering". */
-export function hasPhrase(text: string, skill: string): boolean {
-  const want = [...new Set(wordsOf(skill))];
-  if (!want.length) return false;
-  return text.split("\n").some((line) => {
-    const have = wordsOf(line);
-    return have.some((w, i) => want.includes(w) && want.every((x) => have.slice(i, i + want.length + 5).includes(x)));
-  });
-}
-
-/** The first skill the advert asks for that `text` claims and the CV doesn't back up. Catches plain words ("inference
- *  pipelines"), which unsupported() can't tell from ordinary English. */
-export function unbacked(text: string, asked: string[], known: string): string | null {
-  const have = ` ${wordsOf(text).join(" ")} `;
-  const all = new Set(wordsOf(known));
-  return asked.find((skill) => {
-    const w = wordsOf(skill);
-    if (!w.length || hasPhrase(known, skill)) return false;
-    return have.includes(` ${w.join(" ")} `) || w.some((x) => x.length > 4 && !all.has(x) && have.includes(` ${x} `));
-  }) ?? null;
-}
+const hasPhrase = (text: string, skill: string) => { const set = wordSet(text); return skill.split(/[\s/]+/).filter(Boolean).every((w) => mentions(set, w)); };
 
 export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[] = [], focus: string[] = [], m?: Model): Promise<Tailored> {
   const using = m ?? (await model());
@@ -359,8 +335,7 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
     const { output } = await generateText({ ...common(using), abortSignal: AbortSignal.timeout(180_000), output: Output.object({ schema, name: "tailored_cv" }), system: SYSTEM, prompt: prompt + extra });
     const failed: string[] = [], changes: CvChange[] = [], remove: number[] = [], rejected: Tailored["rejected"] = [];
     const clean = (s: string) => s.replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
-    const asked = output.requirements.map((r) => ({ skill: r.skill.trim(), claimed: r.in_cv })).filter((r) => r.skill);
-    const problem = (s: string) => { const bad = unsupported(s, known, job.description) ?? unbacked(s, asked.map((a) => a.skill), known); return bad ? `"${bad}" isn't in your CV or confirmed skills` : null; };
+    const problem = (s: string) => { const bad = unsupported(s, known, job.description); return bad ? `"${bad}" isn't in your CV or confirmed skills` : null; };
     const locked = new Set(older.flatMap((r) => [r.heading, ...r.details]));
     for (const e of output.edits) {
       const p = paragraphs[e.paragraph], after = clean(e.text);
@@ -385,27 +360,23 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
     }
     const final = paragraphs.filter((p) => !remove.includes(p.index)).map((p) => changes.find((c) => c.index === p.index)?.after ?? p.text).join("\n");
     // Checked in code, not taken from the model: which of the advert's skills are in the finished CV?
-    const covered = asked.filter((r) => hasPhrase(final, r.skill) && hasPhrase(known, r.skill)).map((r) => r.skill);
+    const asked = output.requirements.map((r) => ({ skill: r.skill.trim(), must: r.must_have, claimed: r.in_cv })).filter((r) => r.skill);
+    const covered = asked.filter((r) => hasPhrase(final, r.skill)).map((r) => r.skill);
     const dropped = asked.filter((r) => !hasPhrase(final, r.skill) && hasPhrase(known, r.skill)).map((r) => r.skill);
-    const missing = asked.filter((r) => !hasPhrase(known, r.skill)).map((r) => r.skill);
-    const letter = output.cover_letter.replace(/[–—]/g, "-").trim();
-    const letterProblem = unsupported(letter, known, job.description, `${job.title} ${job.agency ?? ""} ${name} Dear Hiring Manager Sir Madam Kind Regards Yours Sincerely Faithfully I I'm I've I'd CV`)
-      ?? unbacked(letter, asked.map((a) => a.skill), `${known}\n${job.title}`);
-    return { output, changes, bullets, failed, remove, rejected, covered, dropped, missing, letterProblem };
+    const missing = asked.filter((r) => !hasPhrase(known, r.skill) && !r.claimed).map((r) => r.skill);
+    return { output, changes, bullets, failed, remove, rejected, covered, dropped, missing };
   };
 
   let r = await attempt("");
-  const faults = (x: typeof r) => x.dropped.length + x.failed.length + x.rejected.length + (x.letterProblem ? 1 : 0);
-  if (faults(r)) {
-    const refused = [...new Set([...r.rejected.map((x) => x.reason), ...(r.letterProblem ? [`"${r.letterProblem}" in the cover letter isn't in the CV or confirmed skills`] : [])])];
-    const again = await attempt(`\n\nFix these in your last version.${r.dropped.length ? ` Skills left out that the CV or confirmed skills support, to work in: ${r.dropped.join(", ")}.` : ""}${r.failed.length ? ` Older jobs whose two bullets weren't usable: ${r.failed.join("; ")}.` : ""}${refused.length ? ` Text refused, to write again without the problem: ${refused.join("; ")}.` : ""}`);
-    if (faults(again) < faults(r)) r = again;
+  if (r.dropped.length || r.failed.length) {
+    const again = await attempt(`\n\nFix these in your last version.${r.dropped.length ? ` Skills left out that the CV or confirmed skills support, to work in: ${r.dropped.join(", ")}.` : ""}${r.failed.length ? ` Older jobs whose two bullets weren't usable: ${r.failed.join("; ")}.` : ""}`);
+    if (again.dropped.length + again.failed.length < r.dropped.length + r.failed.length) r = again;
   }
   // An older job with no usable summary still isn't sent in full: its first two bullets stand in.
   for (const x of older) if (!r.bullets.has(x.heading) && x.details.length > 2) r.remove.push(...x.details.slice(2));
 
   let coverLetter = r.output.cover_letter.replace(/[–—]/g, "-").trim();
-  const { letterProblem } = r;
+  const letterProblem = unsupported(coverLetter, known, job.description, `${job.title} ${job.agency ?? ""} ${name} Dear Hiring Manager Sir Madam Kind Regards Yours Sincerely Faithfully I I'm I've I'd CV`);
   if (letterProblem || /\[[^\]]*\]/.test(coverLetter)) {
     r.rejected.push({ after: coverLetter, reason: letterProblem ? `letter: "${letterProblem}" isn't in your CV or confirmed skills` : "letter: placeholder" });
     coverLetter = fallbackLetter(job, name);
