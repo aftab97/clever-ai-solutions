@@ -1,0 +1,22 @@
+{
+  "name": "@cas/jobserve",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsx test/form.test.ts && tsx test/cv.test.ts && tsx test/client.test.ts"
+  },
+  "dependencies": {
+    "@cas/db": "workspace:*",
+    "@cas/ingest": "workspace:*",
+    "@cas/shared": "workspace:*",
+    "ai": "^7.1.8",
+    "jszip": "^3.10.1",
+    "node-html-parser": "^9.0.22",
+    "playwright": "1.66.0",
+    "zod": "^4.6.7"
+  }
+}

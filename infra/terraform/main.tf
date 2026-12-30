@@ -205,6 +205,14 @@ resource "google_cloud_run_v2_service" "api" {
         value = local.renderer_url
       }
       env {
+        name  = "JOBSERVE_JOB" # the Cloud Run job cas-api starts for JobServe runs (jobserve.tf)
+        value = "projects/${var.project_id}/locations/${var.region}/jobs/cas-jobserve"
+      }
+      env {
+        name  = "JOBSERVE_CV_BUCKET" # shown in the JobServe settings; only cas-jobserve can read it
+        value = google_storage_bucket.jobserve_cvs.name
+      }
+      env {
         name  = "EMAIL_SENDER"
         value = var.email_sender
       }

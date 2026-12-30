@@ -1,4 +1,5 @@
 // Admin API for the internal console. Bearer ADMIN_TOKEN on every route.
+import { jobserveAdminRoutes } from "../jobserve/routes";
 import { portalLink } from "../portal/link";
 import { adminCalendarViewing } from "../viewings";
 import { checklistStatus } from "../checklist";
@@ -56,6 +57,8 @@ export async function adminRoutes(app: FastifyInstance) {
     if (status >= 500) app.log.error(err);
     reply.code(status).send({ error: err.message });
   });
+
+  await app.register(jobserveAdminRoutes, { prefix: "/jobserve" });
 
   // ---------------------------------------------------------------- meta & settings
   app.get("/verticals", async () => VERTICAL_LIST);

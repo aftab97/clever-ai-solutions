@@ -15,7 +15,7 @@
     "db:seed": "pnpm --filter @cas/db seed",
     "ingest:seed": "pnpm --filter @cas/ingest seed",
     "setup:local": "pnpm db:migrate && pnpm db:seed && pnpm ingest:seed",
-    "test": "pnpm --filter @cas/ingest test && pnpm --filter @cas/api test",
+    "test": "pnpm --filter @cas/ingest test && pnpm --filter @cas/jobserve test && pnpm --filter @cas/api test",
     "start": "pnpm --filter @cas/api start"
   },
   "devDependencies": {
