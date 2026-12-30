@@ -44,16 +44,30 @@ condensed to about two lines; formatting stays.
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
 Skills adverts ask for that he hasn't got on paper are listed in the logs and summary email. Once he says where he used one, it's used from then on.
 
-## Reading the logs
+## Endpoints: how to run and check it
 
-`/api/ops/jobserve` (same token as the rest of `/api/ops`, not part of `/all`):
+Base URL: the `cas-api` service. Header on every call: `Authorization: Bearer <ADMIN_TOKEN or Claude's agent token>`.
+From anywhere without a token, use the workflow in the last column; it calls the same endpoints.
 
-| Path | Shows |
-|---|---|
-| `?minutes=1440&level=warn` | runs, log, jobs, unknown questions |
-| `?status=problems` | every job not applied for, with the reason |
-| `/jobs/<id>` | one job's whole history: form, answers, CV edits, log, page captures |
-| `/snapshots`, `/snapshots/<n>/image` | what the page looked like |
+| Do this | Endpoint | `gh workflow run jobserve.yml` |
+|---|---|---|
+| **Run now**, same as a scheduled run | `POST /api/admin/jobserve/run` body `{}` | `-f action=run` |
+| See settings, runs, jobs, questions, skills | `GET /api/admin/jobserve` | |
+| Change settings | `PUT /api/admin/jobserve/settings` body `{"enabled":true,"mode":"test","run_times":["12:00","16:00"],"profile":{…}}` (any subset) | `-f action=settings -f data='{…}'` |
+| Confirm a skill | `PUT /api/admin/jobserve/skills` body `{"key":"kubernetes","has":true,"where_used":"…"}` | `-f action=skill -f data='{…}'` |
+| Answer a form question | `PUT /api/admin/jobserve/questions` body `{"code":"Q9999","label":"…","answer":"…"}` | `-f action=question -f data='{…}'` |
+| A job's tailored CV | `GET /api/admin/jobserve/jobs/<id>/cv` → `{filename, base64}` | |
+| Logs | `GET /api/ops/jobserve?minutes=1440&level=warn&runId=&jobId=&limit=300` | `-f action=logs` |
+| Jobs not applied for, with reasons | `GET /api/ops/jobserve?status=problems` | |
+| One job's whole history | `GET /api/ops/jobserve/jobs/<id>` | `-f action=job -f data=<id>` |
+| Page captures | `GET /api/ops/jobserve/snapshots?runId=`, image at `/snapshots/<n>/image` | |
 
-Without a token: `gh workflow run jobserve.yml -f action=logs` (or `-f action=job -f data=<id>`), then `gh run view <id> --log` (personal data masked).
-Logs and page text are kept for good; screenshots for 30 days.
+Read workflow output with `gh run view <run id> --log`. Personal data is masked there. Logs and page text are kept for good; screenshots for 30 days.
+
+## Moving it out of this repo
+
+It's here temporarily and shares nothing with the product's UI. To move: `packages/jobserve`, `packages/db/src/jobserve.ts`,
+`packages/db/migrations/011_jobserve.sql`, `packages/shared/src/jobserve.ts`, `apps/api/src/jobserve*`, `apps/api/src/ops/jobserve.ts`,
+`apps/api/test/jobserve.test.ts`, `infra/terraform/jobserve.tf`, `.github/workflows/jobserve.yml`. The only hooks in existing files are one line each in
+`admin/routes.ts`, `ops/routes.ts` and `api-server.ts`, the second entry in `build.mjs`, the package line in the `Dockerfile`, exports in the
+`db` and `shared` indexes, and two env vars plus the Drive API in `main.tf`. It borrows the model picker from `@cas/ingest` and email from `apps/api/src/email*.ts`.
