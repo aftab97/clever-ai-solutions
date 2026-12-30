@@ -16,6 +16,7 @@ create table jobserve_runs (
   id uuid primary key default gen_random_uuid(),
   slot text unique,                         -- '2027-01-04 17:00' for scheduled runs (one run per slot); null = started by hand
   mode text not null check (mode in ('test', 'live')),
+  only_job text,                            -- a JobServe link, short code or id: do just that job
   status text not null default 'queued' check (status in ('queued', 'running', 'done', 'blocked', 'failed')),
   counts jsonb not null default '{}',
   error text,

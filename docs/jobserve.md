@@ -26,6 +26,9 @@ everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh wor
 - JobServe's terms don't allow automated use. Aftab knows and accepted the risk (30 Dec 2026). The service doesn't disguise itself and
   **stops** on a refusal or CAPTCHA. Don't add anything to get past one.
 
+Jobs are done strictly one at a time, with a pause between pages. When the AI service is busy its client waits and retries; three CV failures running stop
+the run, and what's left is picked up next time. `max_per_run` caps a run.
+
 ## Forms that change
 
 Nothing is guessed. A required question without an answer holds that job (`needs_answer`) and appears in the summary email; answering it once
@@ -56,6 +59,8 @@ From anywhere without a token, use the workflow in the last column; it calls the
 | Do this | Endpoint | `gh workflow run jobserve.yml` |
 |---|---|---|
 | **Run now**, same as a scheduled run | `POST /api/admin/jobserve/run` body `{}` | `-f action=run` |
+| **Test one job** (stops before Apply) | `POST /api/admin/jobserve/run` body `{"job":"<JobServe link>"}` | `-f action=test-job -f data='<link>'` |
+| **Apply to one job** for real | same, body `{"job":"<link>","mode":"live"}` | `-f action=send-job -f data='<link>'` |
 | See settings, runs, jobs, questions, skills | `GET /api/admin/jobserve` | |
 | Change settings | `PUT /api/admin/jobserve/settings` body `{"enabled":true,"mode":"test","run_times":["12:00","16:00"],"profile":{…}}` (any subset) | `-f action=settings -f data='{…}'` |
 | Confirm a skill | `PUT /api/admin/jobserve/skills` body `{"key":"kubernetes","has":true,"where_used":"…"}` | `-f action=skill -f data='{…}'` |

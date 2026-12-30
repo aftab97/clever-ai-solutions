@@ -2,6 +2,8 @@ name: JobServe
 
 # Runs and checks the JobServe service (docs/jobserve.md) from the GitHub app, or by Claude with `gh workflow run`.
 #   run      start a run now, exactly like a scheduled one
+#   test-job do one job, stop before Apply      data = its JobServe link
+#   send-job do one job and really apply        data = its JobServe link
 #   logs     recent log, runs and jobs (personal data masked)
 #   job      one job's whole history            data = its JobServe id
 #   settings change settings                    data = JSON, e.g. {"mode":"live"}
@@ -12,8 +14,8 @@ name: JobServe
 on:
   workflow_dispatch:
     inputs:
-      action: { description: "What to do", type: choice, options: [run, logs, job, settings, skill, question], default: run }
-      data: { description: "Only for job, settings, skill and question", default: "" }
+      action: { description: "What to do", type: choice, options: [run, test-job, send-job, logs, job, settings, skill, question], default: run }
+      data: { description: "Only for test-job, send-job, job, settings, skill and question", default: "" }
 
 permissions:
   contents: read
@@ -45,6 +47,9 @@ jobs:
           }
           case "$ACTION" in
             run) echo '{}' > /tmp/empty; call POST /api/admin/jobserve/run /tmp/empty; echo "Started run $(jq -r .id /tmp/out)" ;;
+            test-job|send-job)
+              jq -Rs --arg mode "$([ "$ACTION" = send-job ] && echo live || echo test)" '{job: gsub("\\s+"; ""), mode: $mode}' /tmp/data > /tmp/body
+              call POST /api/admin/jobserve/run /tmp/body; jq . /tmp/out ;;
             logs) call GET "/api/ops/jobserve?redact=1&minutes=1440"; jq . /tmp/out ;;
             job) ID="$(tr -cd '0-9A-F' < /tmp/data)"; call GET "/api/ops/jobserve/jobs/$ID?redact=1"; jq . /tmp/out ;;
             settings) call PUT /api/admin/jobserve/settings /tmp/data; echo "Saved"; jq '{enabled, mode, run_times, apply_to, keywords}' /tmp/out ;;

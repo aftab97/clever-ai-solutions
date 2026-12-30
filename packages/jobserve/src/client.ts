@@ -140,6 +140,18 @@ export class JobserveClient {
     throw new Error(`JobServe didn't apply the keyword "${keyword}"`);
   }
 
+  /** The job a link, short code (hWHnI) or JobServe id points to. Advert reference numbers won't do: many just say "JS". */
+  async resolve(input: string): Promise<string> {
+    const given = input.trim(), id = given.toUpperCase().match(/(?<![0-9A-F])[0-9A-F]{18}(?![0-9A-F])/)?.[0];
+    if (id) return id;
+    const code = given.match(/^(?:https?:\/\/(?:www\.)?jobserve\.com)?\/?(h[A-Za-z0-9]{3,7})\/?(?:[?#].*)?$/)?.[1];
+    if (!code) throw new Error("That isn't a JobServe job link. Open the job on JobServe and copy its web address");
+    await this.goto(`/${code}`);
+    const found = String(await this.page.evaluate("(document.getElementById('jidval') || {}).value || ''"));
+    if (!/^[0-9A-F]{18}$/.test(found)) throw new Error("That JobServe link doesn't lead to a job. It may have expired");
+    return found;
+  }
+
   async detail(id: string): Promise<JobDetail> {
     await this.pace();
     const [status, body] = (await this.page.evaluate(

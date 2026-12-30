@@ -29,6 +29,8 @@ export interface JobserveSettings {
   keywords: string[];
   /** all = every job that takes applications on JobServe itself; good_fit = only those scoring FIT_THRESHOLD or more. */
   apply_to: "all" | "good_fit";
+  /** Most new jobs to deal with in one run; null = no limit. The rest wait for the next run. */
+  max_per_run: number | null;
   /** Google Drive files whose name starts with this are the base CVs. */
   cv_prefix: string;
   /** The newest employers, in order. A CV that doesn't start with these is out of date and never used. */
@@ -56,6 +58,7 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   run_times: ["12:00", "16:00"],
   keywords: ["AI", "AWS", "React", "Azure", "GCP", "NodeJS", "Node"],
   apply_to: "all",
+  max_per_run: null,
   cv_prefix: "Aftab Alam CV",
   recent_employers: ["Capgemini", "Flexera"],
   confirmed_focus: ["AI", "AWS", "React", "Azure", "GCP"], // confirmed by Aftab, 30 Dec 2026
@@ -71,7 +74,7 @@ export type JobserveJobStatus = "found" | "skipped" | "needs_answer" | "test_rea
 export const PROBLEM_STATUSES: JobserveJobStatus[] = ["needs_answer", "rejected", "unconfirmed", "error"];
 
 export interface JobserveRun {
-  id: string; slot: string | null; mode: "test" | "live"; status: "queued" | "running" | "done" | "blocked" | "failed";
+  id: string; slot: string | null; mode: "test" | "live"; only_job: string | null; status: "queued" | "running" | "done" | "blocked" | "failed";
   counts: Record<string, number>; error: string | null; created_at: string; started_at: string | null; finished_at: string | null;
 }
 

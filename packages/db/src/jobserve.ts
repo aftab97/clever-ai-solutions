@@ -10,16 +10,16 @@ export async function getJobserveSettings(): Promise<JobserveSettings> {
 
 // ------------------------------------------------------------------ runs
 /** Queue a run. A slot can only be queued once, so two API instances can't both start the 5pm run. */
-export async function queueRun(mode: "test" | "live", slot: string | null): Promise<string | null> {
-  const rows = await db()<{ id: string }[]>`insert into jobserve_runs (mode, slot) values (${mode}, ${slot}) on conflict (slot) do nothing returning id`;
+export async function queueRun(mode: "test" | "live", slot: string | null, onlyJob: string | null = null): Promise<string | null> {
+  const rows = await db()<{ id: string }[]>`insert into jobserve_runs (mode, slot, only_job) values (${mode}, ${slot}, ${onlyJob}) on conflict (slot) do nothing returning id`;
   return rows[0]?.id ?? null;
 }
 
-export async function claimRun(): Promise<{ id: string; mode: "test" | "live" } | null> {
-  const rows = await db()<{ id: string; mode: "test" | "live" }[]>`
+export async function claimRun(): Promise<{ id: string; mode: "test" | "live"; only_job: string | null } | null> {
+  const rows = await db()<{ id: string; mode: "test" | "live"; only_job: string | null }[]>`
     update jobserve_runs set status = 'running', started_at = now()
     where id = (select id from jobserve_runs where status = 'queued' order by created_at limit 1 for update skip locked)
-    returning id, mode`;
+    returning id, mode, only_job`;
   return rows[0] ?? null;
 }
 
@@ -41,7 +41,7 @@ export async function failStaleRuns(): Promise<number> {
 }
 
 export async function listRuns(limit = 20): Promise<JobserveRun[]> {
-  return db()<JobserveRun[]>`select id, slot, mode, status, counts, error, created_at, started_at, finished_at from jobserve_runs order by created_at desc limit ${limit}`;
+  return db()<JobserveRun[]>`select id, slot, mode, only_job, status, counts, error, created_at, started_at, finished_at from jobserve_runs order by created_at desc limit ${limit}`;
 }
 
 /** Claim one finished run whose summary email hasn't gone out. */
@@ -49,7 +49,7 @@ export async function claimRunToEmail(): Promise<JobserveRun | null> {
   const rows = await db()<JobserveRun[]>`
     update jobserve_runs set emailed_at = now()
     where id = (select id from jobserve_runs where finished_at is not null and emailed_at is null order by finished_at limit 1 for update skip locked)
-    returning id, slot, mode, status, counts, error, created_at, started_at, finished_at`;
+    returning id, slot, mode, only_job, status, counts, error, created_at, started_at, finished_at`;
   return rows[0] ?? null;
 }
 
@@ -106,12 +106,12 @@ export async function jobHistory(id: string) {
 
 // ------------------------------------------------------------------ jobs
 /** Jobs already dealt with: applied for, being applied for, skipped, or failed three times. */
-export async function settledJobs(ids: string[], mode: "test" | "live"): Promise<Set<string>> {
+export async function settledJobs(ids: string[], mode: "test" | "live", pickedByHand = false): Promise<Set<string>> {
   if (!ids.length) return new Set();
   const rows = await db()<{ jobserve_id: string }[]>`
     select jobserve_id from jobserve_jobs where jobserve_id = any(${ids})
-      and (status in ('submitting', 'submitted', 'unconfirmed') or (status = 'skipped' and apply_mode = 'external')
-        or (status in ('error', 'rejected') and attempts >= 3) or (${mode} = 'test' and status = 'test_ready'))`;
+      and (status in ('submitting', 'submitted', 'unconfirmed') or not ${pickedByHand} and ((status = 'skipped' and apply_mode = 'external')
+        or (status in ('error', 'rejected') and attempts >= 3) or (${mode} = 'test' and status = 'test_ready')))`;
   return new Set(rows.map((r) => r.jobserve_id));
 }
 

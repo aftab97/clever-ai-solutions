@@ -31,10 +31,10 @@ async function startCloudRunJob(): Promise<void> {
 }
 
 /** Queue a run and start the service. Returns the run id, or null if that slot has already run. */
-export async function startRun(settings: JobserveSettings, slot: string | null, start = startCloudRunJob): Promise<string | null> {
-  const id = await store.queueRun(settings.mode, slot);
+export async function startRun(settings: JobserveSettings, slot: string | null, start = startCloudRunJob, onlyJob: string | null = null): Promise<string | null> {
+  const id = await store.queueRun(settings.mode, slot, onlyJob);
   if (!id) return null;
-  await store.logEvent({ runId: id, event: "queued", message: slot ? `Scheduled run for ${slot}` : "Started by hand" });
+  await store.logEvent({ runId: id, event: "queued", message: slot ? `Scheduled run for ${slot}` : onlyJob ? `Started by hand for one job: ${onlyJob}` : "Started by hand" });
   try {
     await start();
   } catch (err) {

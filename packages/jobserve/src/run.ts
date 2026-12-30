@@ -8,7 +8,7 @@ import type { DriveCv } from "./drive";
 import { isKnown, planForm } from "./form";
 
 export interface RunDeps {
-  client: Pick<JobserveClient, "open" | "close" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
+  client: Pick<JobserveClient, "open" | "close" | "resolve" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
   /** Reads the base CVs from Google Drive. Left out in tests: the stored copies are used. */
   drive?: (prefix: string) => Promise<{ cvs: DriveCv[]; email: string }>;
   tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[], focus: string[]) => Promise<Tailored>;
@@ -16,8 +16,9 @@ export interface RunDeps {
 
 /** Stop if this many applications in a row end without a clear confirmation: something about the site has changed. */
 const MAX_UNCLEAR = 3;
+const MAX_CV_FAILURES = 3;
 
-export async function runJobserve(run: { id: string; mode: "test" | "live" }, settings: JobserveSettings, deps: RunDeps) {
+export async function runJobserve(run: { id: string; mode: "test" | "live"; only_job?: string | null }, settings: JobserveSettings, deps: RunDeps) {
   const { client } = deps;
   const tailor = deps.tailor ?? tailorCv;
   const counts: Record<string, number> = { found: 0, onsite: 0, external: 0, already_done: 0, test_ready: 0, submitted: 0, unconfirmed: 0, rejected: 0, needs_answer: 0, form_changes: 0, skipped: 0, errors: 0 };
@@ -60,7 +61,11 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
     await client.open();
 
     const jobs = new Map<string, string[]>();
-    for (const keyword of settings.keywords) {
+    if (run.only_job) {
+      const id = await client.resolve(run.only_job);
+      jobs.set(id, []);
+      await log("single_job", `Just one job: ${run.only_job}`, { jobId: id });
+    } else for (const keyword of settings.keywords) {
       const t0 = Date.now();
       const r = await client.search(keyword);
       for (const id of r.ids) jobs.set(id, [...(jobs.get(id) ?? []), keyword]);
@@ -68,12 +73,15 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
       await log("search", `${keyword}: ${r.total} jobs in the last day${short ? `, only ${r.ids.length} listed` : ""}`, { level: short ? "warn" : "info", data: { keyword, total: r.total, listed: r.ids.length, ms: since(t0) } });
     }
     counts.found = jobs.size;
-    const settled = await store.settledJobs([...jobs.keys()], run.mode);
+    // A job picked by hand can be tested again, but one already applied for is never sent twice.
+    const settled = await store.settledJobs([...jobs.keys()], run.mode, Boolean(run.only_job));
+    if (run.only_job && settled.size) await log("already_done", "Already applied for that job, so nothing was sent", { level: "warn", jobId: [...settled][0] });
     counts.already_done = settled.size;
 
-    let unclear = 0;
+    let unclear = 0, cvFailures = 0, handled = 0;
     for (const [id, keywords] of jobs) {
       if (settled.has(id)) continue;
+      if (settings.max_per_run && !run.only_job && handled >= settings.max_per_run) { add("left_for_next_run"); continue; }
       let pressed = false;
       let step = "details"; // named in the log if this job fails
       const t0 = Date.now();
@@ -87,6 +95,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
           continue;
         }
         add("onsite");
+        handled++;
         const earlier = await store.appliedToSameJob(id, job.title, job.agency);
         if (earlier) {
           add("already_done");
@@ -116,6 +125,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
 
         step = "cv";
         const t = await tailor(job, cvs, name, confirmed, settings.confirmed_focus);
+        cvFailures = 0;
         await store.recordMissingSkills(id, t.skills.missing);
         const plan = planForm(fields, settings.profile, custom, t.coverLetter);
         await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, coverLetter: t.coverLetter, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
@@ -180,9 +190,12 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
           throw err;
         }
         add("errors");
+        if (step === "cv") cvFailures++;
         if (pressed) await store.setJob(id, "unconfirmed", { reason: `Something failed after Apply: ${message}` });
         else await store.setJob(id, "error", { reason: message, addAttempt: true });
         await log("job_error", `Job ${id} failed at step "${step}": ${message}`, { level: "error", jobId: id, data: { step, ms: since(t0), stack: (err as Error).stack?.split("\n").slice(0, 6) } });
+        // The AI service already waits and retries when it's busy. Several failures running mean a limit or a billing problem.
+        if (cvFailures >= MAX_CV_FAILURES) throw new Error(`CV tailoring failed ${MAX_CV_FAILURES} times in a row, so the run stopped. The rest will be tried next run. Last reason: ${message}`);
       }
     }
     await store.finishRun(run.id, "done", counts);

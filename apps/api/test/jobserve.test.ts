@@ -60,6 +60,7 @@ let presses = 0, outcome: "submitted" | "unconfirmed" | "rejected" = "submitted"
 let blank: string[] = [];
 const client = {
   open: async () => {}, close: async () => {},
+  resolve: async (link: string) => link,
   search: async () => ({ ids: Object.values(J), total: 4 }),
   detail: async (id: string) => { if (id === J.bad) throw new Error("Job details: HTTP 500"); return { id, title: `Job ${id.slice(-2)}`, agency: "Example Ltd", locationSalary: "London", jobType: "Contract", posted: null, description: "React", applyMode: id === J.ext ? "external" as const : "onsite" as const }; },
   openForm: async (id: string) => (id === J.ask ? [...base, field("Q9999", "Do you own a van?", true, ["Yes", "No"])] : base),
@@ -93,6 +94,27 @@ assert.equal((await go()).submitted, 0);
 assert.equal(presses, 2, "the same job reposted under a new id isn't applied for again");
 client.detail = detail;
 console.log("✓ live run, no double applications");
+
+// One job by its link: tested as often as he likes, sent once, whatever the usual mode is.
+const one = async (mode: "test" | "live", job: string) => { await startRun({ ...settings, mode }, null, async () => {}, job); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, settings, { client, tailor }); } finally { console.log = log; } };
+const P1 = "CCCCCCCCCCCCCCCC01"; presses = 0;
+client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: `Picked ${id}` });
+assert.deepEqual([(await one("test", P1)).test_ready, (await one("test", P1)).test_ready, presses], [1, 1, 0]);
+assert.deepEqual([(await one("live", P1)).submitted, (await one("live", P1)).submitted, presses], [1, 0, 1]);
+assert.equal((await call("POST", "/api/admin/jobserve/run", { mode: "live" })).status, 400, "live needs a job");
+
+// A limit per run, and stopping early when the AI service won't answer.
+const batch = Array.from({ length: 5 }, (_, i) => `DDDDDDDDDDDDDDDD0${i}`);
+client.search = async () => ({ ids: batch, total: 5 });
+const runWith = async (extra: object, t: typeof tailor) => { await startRun({ ...settings, mode: "test" }, null, async () => {}); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, { ...settings, ...extra }, { client, tailor: t }); } finally { console.log = log; } };
+const capped = await runWith({ max_per_run: 2 }, tailor);
+assert.deepEqual([capped.test_ready, capped.left_for_next_run], [2, 3]);
+const limited = await runWith({}, async () => { throw new Error("Rate limit reached"); });
+assert.equal(limited.errors, 3);
+const last = (await store.listRuns(1))[0]!;
+assert.deepEqual([last.status, /3 times in a row.*Rate limit/.test(last.error!)], ["failed", true]);
+client.detail = detail;
+console.log("✓ single job, run limit, AI limit");
 
 // Skills he doesn't have on paper are listed, and only usable once he says where he used them.
 assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true })).status, 400);

@@ -28,10 +28,12 @@ export function cleanSettings(input: Partial<JobserveSettings>, current: Jobserv
   if (cv_prefix.length < 3) throw bad("Say how your CV file names start");
   const confirmed_focus = [...new Set((input.confirmed_focus ?? current.confirmed_focus).map((f) => String(f).trim()).filter(Boolean))].slice(0, 30);
   const recent_employers = (input.recent_employers ?? current.recent_employers).map((e) => String(e).trim()).filter(Boolean).slice(0, 5);
+  const max_per_run = input.max_per_run === undefined ? current.max_per_run : input.max_per_run === null ? null : Math.round(Number(input.max_per_run));
+  if (max_per_run !== null && !(max_per_run >= 1 && max_per_run <= 500)) throw bad("The most jobs per run must be 1 to 500, or null for no limit");
   const mode = input.mode ?? current.mode, apply_to = input.apply_to ?? current.apply_to;
   if (mode !== "test" && mode !== "live") throw bad("Mode must be test or live");
   if (apply_to !== "all" && apply_to !== "good_fit") throw bad("Choose all jobs or good fits");
-  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, cv_prefix, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
+  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
 }
 
 const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from Google Drive when a run starts
@@ -68,12 +70,16 @@ export async function jobserveAdminRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.post("/run", async () => {
+  // {} = a normal run. {"job": "<link>"} = just that job, as a test unless "mode": "live" is given.
+  app.post<{ Body: { job?: string; mode?: string } | undefined }>("/run", async (req) => {
+    const job = req.body?.job?.trim().slice(0, 500) || null;
+    if (req.body?.mode && !(job && ["test", "live"].includes(req.body.mode))) throw bad("mode is only for a single job, and must be test or live");
     const settings = await store.getJobserveSettings();
     const missing = gaps(settings);
     if (missing.length) throw bad(`Fill these in first: ${missing.join(", ")}`);
     if (await store.activeRun()) throw bad("A run is already going");
-    return { id: await startRun(settings, null) };
+    const mode = !job ? settings.mode : req.body?.mode === "live" ? "live" : "test";
+    return { id: await startRun({ ...settings, mode }, null, undefined, job), mode, job };
   });
 
   app.put<{ Body: { code?: string; label?: string; answer?: string } }>("/questions", async (req, reply) => {

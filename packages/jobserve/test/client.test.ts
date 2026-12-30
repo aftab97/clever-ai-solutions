@@ -32,6 +32,8 @@ const server = createServer((req, res) => {
       assert.equal(url.searchParams.get("age"), "1");
       return html(page(k ? `<h2>2 jobs for ${k}</h2><input type="hidden" id="jobIDs" value="${A}#${B}">` : `<h2>2,460 jobs found</h2>`));
     }
+    if (url.pathname === "/hAbc1") return html(page(`<input type="hidden" id="jidval" value="${A}">`));
+    if (url.pathname === "/hGone") return html(page("This job has expired"));
     if (url.pathname.endsWith("RetrieveSingleJobDetail")) {
       const id = (JSON.parse(body) as { id: string }).id;
       const href = id === A ? "javascript:void(0);" : "/gb/en/WABC123.jsap";
@@ -61,6 +63,12 @@ try {
   assert.deepEqual([job.title, job.agency, job.applyMode, job.locationSalary], ["React Developer", "Example Ltd", "onsite", "London - £500"]);
   assert.equal((await client.detail(B)).applyMode, "external");
   console.log("✓ search and details");
+
+  for (const link of ["https://www.jobserve.com/hAbc1", "hAbc1", `https://www.jobserve.com/gb/en/search-jobs-in-London/REACT-DEVELOPER-${A}/`, A.toLowerCase()]) assert.equal(await client.resolve(link), A, link);
+  await assert.rejects(client.resolve("https://www.jobserve.com/hGone"), /expired/);
+  await assert.rejects(client.resolve("https://example.com/hAbc1"), /isn't a JobServe job link/);
+  await assert.rejects(client.resolve("JS"), /isn't a JobServe job link/);
+  console.log("✓ one job from its link");
 
   const fields = await client.openForm(A);
   assert.deepEqual(fields.map((f) => [f.code, f.label, f.required]), [["Q0006", "Email Address", true], ["Q0133", "Select your working status in the UK", true], ["Q0001", "First Name", false], ["CV", "CV", true], ["COVER_TEXT", "Covering letter", false]]);
