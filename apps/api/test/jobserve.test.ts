@@ -1,0 +1,146 @@
+// JobServe: scheduling, settings checks, a whole run with a stand-in browser, and the separate logs endpoint.
+// Needs DATABASE_URL, like the other tests.
+import assert from "node:assert/strict";
+
+process.env.ADMIN_TOKEN = "a".repeat(40);
+process.env.VAPI_WEBHOOK_TOKEN = "b".repeat(40);
+process.env.OPS_REDACT = "false";
+delete process.env.OPS_PUBLIC;
+
+const { db, closeDb, jobserve: store } = await import("@cas/db");
+const { BlockedError, runJobserve } = await import("@cas/jobserve");
+const { DEFAULT_JOBSERVE_SETTINGS } = await import("@cas/shared");
+const { dueSlot, startRun, tick } = await import("../src/jobserve/scheduler");
+const { jobserveRunEmail } = await import("../src/jobserve/email");
+const { buildApp } = await import("../src/app");
+
+const on = { enabled: true, run_times: ["09:00", "17:00"] };
+assert.equal(dueSlot(on, new Date("2027-01-04T16:59:00Z")), null);
+assert.equal(dueSlot(on, new Date("2027-01-04T17:00:00Z")), "2027-01-04 17:00");
+assert.equal(dueSlot(on, new Date("2027-07-05T16:00:00Z")), "2027-07-05 17:00", "London time, so BST is an hour earlier in UTC");
+assert.equal(dueSlot(on, new Date("2027-01-04T21:00:00Z")), null, "too late for that day");
+assert.equal(dueSlot({ ...on, enabled: false }, new Date("2027-01-04T17:00:00Z")), null);
+console.log("✓ schedule");
+
+const sql = db();
+await sql`truncate jobserve_runs, jobserve_jobs, jobserve_questions, jobserve_events, jobserve_cvs, jobserve_snapshots, jobserve_skills cascade`;
+await sql`delete from app_settings where key = 'jobserve'`;
+const app = await buildApp();
+const headers = { authorization: `Bearer ${"a".repeat(40)}` };
+const call = async (method: "GET" | "PUT" | "POST", url: string, payload?: object) => { const r = await app.inject({ method, url, headers, payload }); return { status: r.statusCode, body: r.json() }; };
+
+assert.equal((await app.inject({ method: "GET", url: "/api/admin/jobserve" })).statusCode, 401);
+assert.match((await call("PUT", "/api/admin/jobserve/settings", { mode: "live" })).body.error, /Fill these in first/);
+assert.match((await call("POST", "/api/admin/jobserve/run")).body.error, /First name/);
+assert.equal((await call("PUT", "/api/admin/jobserve/settings", { run_times: ["5pm"] })).status, 400);
+assert.equal((await call("POST", "/api/admin/jobserve/cvs", { name: "x.docx", base64: "aGVsbG8=" })).status, 400);
+const profile = { ...DEFAULT_JOBSERVE_SETTINGS.profile, first_name: "Sam", last_name: "Example", email: "sam@example.com", work_status: "UK Citizen" };
+await store.addCv("React", Buffer.from("cv"), "React developer");
+assert.equal((await call("PUT", "/api/admin/jobserve/settings", { profile, keywords: ["React"], enabled: true })).status, 200);
+console.log("✓ settings");
+
+// ---- one run per slot, started once
+let starts = 0;
+const quiet = { error: () => {}, warn: () => {} } as never;
+const fiveOclock = new Date("2027-01-04T17:01:00Z");
+await tick(quiet, fiveOclock, async () => { starts++; });
+await tick(quiet, fiveOclock, async () => { starts++; });
+assert.equal(starts, 1);
+const run = (await store.claimRun())!;
+assert.equal(run.mode, "test");
+assert.equal(await store.claimRun(), null);
+
+// ---- a whole run
+const field = (code: string, label: string, required: boolean, options: string[] | null = null) => ({ code, name: code, label, required, options, type: options ? "select" as const : "text" as const, maxLength: null });
+const base = [field("Q0006", "Email Address", true), field("Q0133", "Select your working status in the UK", true, ["UK Citizen"]), { ...field("CV", "CV", true), type: "file" as const }];
+const J = { good: "AAAAAAAAAAAAAAAA01", ext: "AAAAAAAAAAAAAAAA02", ask: "AAAAAAAAAAAAAAAA03", bad: "AAAAAAAAAAAAAAAA04" };
+let presses = 0, outcome: "submitted" | "unconfirmed" | "rejected" = "submitted";
+let blank: string[] = [];
+const client = {
+  open: async () => {}, close: async () => {},
+  search: async () => ({ ids: Object.values(J), total: 4 }),
+  detail: async (id: string) => { if (id === J.bad) throw new Error("Job details: HTTP 500"); return { id, title: `Job ${id.slice(-2)}`, agency: "Example Ltd", locationSalary: "London", jobType: "Contract", posted: null, description: "React", applyMode: id === J.ext ? "external" as const : "onsite" as const }; },
+  openForm: async (id: string) => (id === J.ask ? [...base, field("Q9999", "Do you own a van?", true, ["Yes", "No"])] : base),
+  fill: async () => [], check: async () => ({ blank, unrecognised: blank }), submit: async () => { presses++; return { outcome, text: "Thank you for your application" }; },
+  snapshot: async (image: boolean) => ({ url: "https://www.jobserve.com/x", title: "JobServe", text: "page text", screenshot: image ? Buffer.from("jpg") : null }),
+};
+const cvId = (await store.listCvs())[0]!.id;
+const tailor = async () => ({ cvId, fit: 70, fitReason: "ok", docx: Buffer.from("tailored"), changes: [], rejected: [], coverLetter: "Dear Hiring Manager", headline: null, skills: { covered: ["React"], dropped: [], missing: ["Kubernetes"] } });
+const settings = await store.getJobserveSettings();
+const log = console.log; console.log = () => {};
+const counts = await runJobserve(run, settings, { client, tailor });
+console.log = log;
+assert.deepEqual([counts.found, counts.onsite, counts.external, counts.test_ready, counts.needs_answer, counts.errors, counts.submitted], [4, 2, 1, 1, 1, 1, 0]);
+assert.equal(presses, 0, "test mode never presses Apply");
+console.log("✓ test-mode run");
+
+// Answer the new question, switch to live: both on-site jobs are applied for, once.
+const qs = (await call("GET", "/api/admin/jobserve")).body.questions as { code: string; known: boolean }[];
+assert.deepEqual(qs.filter((x) => !x.known).map((x) => x.code), ["Q9999"]);
+assert.equal((await call("PUT", "/api/admin/jobserve/questions", { code: "Q9999", label: "Do you own a van?", answer: "No" })).status, 200);
+const go = async () => { await startRun({ ...settings, mode: "live" }, null, async () => {}); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, settings, { client, tailor }); } finally { console.log = log; } };
+assert.equal((await go()).submitted, 2);
+assert.equal(presses, 2);
+assert.equal((await go()).submitted, 0);
+assert.equal(presses, 2, "never applies twice");
+console.log("✓ live run, no double applications");
+
+// Skills he doesn't have on paper are listed, and only usable once he says where he used them.
+assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true })).status, 400);
+assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true, where_used: "Example Ltd" })).status, 200);
+assert.deepEqual((await store.confirmedSkills()).map((x) => ({ ...x })), [{ skill: "Kubernetes", where_used: "Example Ltd" }]);
+console.log("✓ skills need confirming");
+
+// A form that has changed: held before Apply, or tried again next run if JobServe hands it back.
+await sql`delete from jobserve_jobs`;
+client.search = async () => ({ ids: [J.good], total: 1 });
+blank = ["Do you hold a driving licence?"]; presses = 0;
+let c = await go();
+assert.deepEqual([c.needs_answer, c.form_changes, presses], [1, 1, 0]);
+blank = []; outcome = "rejected";
+c = await go();
+assert.deepEqual([c.rejected, presses], [1, 1]);
+const problems = (await call("GET", "/api/ops/jobserve?status=problems")).body;
+assert.equal(problems.jobs[0].status, "rejected");
+assert.ok(problems.events.some((e: { event: string }) => e.event === "form_changed"));
+outcome = "submitted";
+assert.equal((await go()).submitted, 1, "a form that came back wasn't sent, so it's tried again");
+assert.deepEqual((await store.recordQuestions(J.good, [{ ...field("Q0133", "Select your working status in the UK", true, ["UK Citizen", "Something new"]), known: true }])).map((x) => x.what), ["options changed"]);
+console.log("✓ form changes and returned forms");
+
+// Unclear results stop the run after three in a row and aren't retried.
+await sql`delete from jobserve_jobs`;
+outcome = "unconfirmed"; presses = 0;
+const many = Array.from({ length: 6 }, (_, i) => `BBBBBBBBBBBBBBBB0${i}`);
+client.search = async () => ({ ids: many, total: 6 });
+await go();
+assert.equal(presses, 3);
+assert.equal((await store.listRuns(1))[0]!.status, "blocked");
+client.openForm = async () => { throw new BlockedError("JobServe showed a CAPTCHA"); };
+await go();
+assert.deepEqual([(await store.listRuns(1))[0]!.status, presses], ["blocked", 3]);
+console.log("✓ stops when results are unclear or it's blocked");
+
+// ---- logs endpoint, separate from the receptionist's
+assert.equal((await app.inject({ method: "GET", url: "/api/ops/jobserve" })).statusCode, 401);
+const ops = (await call("GET", "/api/ops/jobserve?level=warn&minutes=60")).body;
+assert.ok(ops.events.length > 0 && ops.events.every((e: { level: string }) => e.level !== "info"));
+assert.equal(ops.settings.profile.email, "set", "answers themselves aren't in the log");
+const hist = (await call("GET", `/api/ops/jobserve/jobs/${many[0]}`)).body;
+assert.equal(hist.job.answers.Q0006, "sam@example.com");
+assert.deepEqual(hist.events.map((e: { event: string }) => e.event).filter((e: string) => e !== "form_changed").slice(0, 4), ["form", "cv", "applying", "unconfirmed"]);
+assert.equal(hist.snapshots[0].has_screenshot, true);
+const masked = await app.inject({ method: "GET", url: `/api/ops/jobserve/jobs/${many[0]}?redact=1`, headers });
+assert.ok(!masked.body.includes("sam@example.com") && !masked.body.includes("Dear Hiring"));
+assert.equal((await app.inject({ method: "GET", url: `/api/ops/jobserve/snapshots/${hist.snapshots[0].id}/image`, headers })).headers["content-type"], "image/jpeg");
+console.log("✓ logs, job history and page captures");
+
+const mail = jobserveRunEmail((await store.listRuns(1))[0]!, await store.listJobs({ limit: 10 }), []);
+assert.match(mail.subject, /stopped early/);
+assert.match(mail.text, /CAPTCHA/);
+console.log("✓ summary email");
+
+await sql`truncate jobserve_runs, jobserve_jobs, jobserve_questions, jobserve_events, jobserve_cvs, jobserve_snapshots, jobserve_skills cascade`;
+await sql`delete from app_settings where key = 'jobserve'`;
+await app.close();
+await closeDb();

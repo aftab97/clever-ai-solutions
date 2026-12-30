@@ -44,6 +44,8 @@ pnpm monorepo (pnpm@10), TypeScript, Node 24.
 - `packages/ingest`: crawl (sitemap + links, robots), fetch (plain download; headless-browser fallback via the private `cas-browser` Cloud Run service when listings/text are missing: `browser.ts`, `needsBrowser()` in `web.ts`), LLM extract (zod schemas, `generateText` + `Output.object`), checklist mapping, chunk + embed, review/apply, runner with retries; `errors.ts` classifies failures.
 - `packages/shared`: types, tool definitions, verticals + checklists, model lists, London time helpers.
 - `infra/terraform`: APIs, Artifact Registry `cas`, SA `cas-api`, Secret Manager secrets, Cloud Run v2 `cas-api` (created only once `image` is set), public invoker. Region `europe-west2`. State in GCS (`gs://<project>-cas-tfstate/cas`).
+- `packages/jobserve` + `infra/terraform/jobserve.tf`: Aftab's own JobServe job applications, separate from the product
+  (Cloud Run job `cas-jobserve`, admin page Job applications, logs at `/api/ops/jobserve`). Read docs/jobserve.md first.
 - `scripts/setup.sh`: end-to-end setup (see below). Logs to `.setup/setup.log` (gitignored, no secret values).
 - `docs/`: architecture, pipeline, telephony, deployment.
 

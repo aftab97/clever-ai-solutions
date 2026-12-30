@@ -5,6 +5,7 @@ locals {
   services = [
     "run.googleapis.com", "artifactregistry.googleapis.com", "secretmanager.googleapis.com", "iam.googleapis.com", "cloudbuild.googleapis.com",
     "iamcredentials.googleapis.com", "gmail.googleapis.com", # booking emails via Google Workspace (keyless)
+    "drive.googleapis.com",                                  # base CVs for JobServe applications (jobserve.tf)
   ]
 
   # Secret values are added by you, never through Terraform state:
@@ -203,6 +204,14 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "RENDERER_URL"
         value = local.renderer_url
+      }
+      env {
+        name  = "JOBSERVE_JOB" # the Cloud Run job cas-api starts for JobServe runs (jobserve.tf)
+        value = "projects/${var.project_id}/locations/${var.region}/jobs/cas-jobserve"
+      }
+      env {
+        name  = "JOBSERVE_ACCOUNT" # shown in the admin console: share the CV folder with it
+        value = google_service_account.jobserve.email
       }
       env {
         name  = "EMAIL_SENDER"

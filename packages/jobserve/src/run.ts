@@ -1,0 +1,188 @@
+// One run: search → details → read form → tailor CV → fill in → (live mode only) Apply.
+// Each job's outcome is saved as it happens, so a crash loses nothing and no job is ever applied for twice.
+import { jobserve as store } from "@cas/db";
+import { FIT_THRESHOLD, missingProfile, type JobserveSettings } from "@cas/shared";
+import { BlockedError, type JobDetail, type JobserveClient } from "./client";
+import { readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
+import type { DriveCv } from "./drive";
+import { isKnown, planForm } from "./form";
+
+export interface RunDeps {
+  client: Pick<JobserveClient, "open" | "close" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
+  /** Reads the base CVs from Google Drive. Left out in tests: the stored copies are used. */
+  drive?: (prefix: string) => Promise<{ cvs: DriveCv[]; email: string }>;
+  tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[]) => Promise<Tailored>;
+}
+
+/** Stop if this many applications in a row end without a clear confirmation: something about the site has changed. */
+const MAX_UNCLEAR = 3;
+
+export async function runJobserve(run: { id: string; mode: "test" | "live" }, settings: JobserveSettings, deps: RunDeps) {
+  const { client } = deps;
+  const tailor = deps.tailor ?? tailorCv;
+  const counts: Record<string, number> = { found: 0, onsite: 0, external: 0, already_done: 0, test_ready: 0, submitted: 0, unconfirmed: 0, rejected: 0, needs_answer: 0, form_changes: 0, skipped: 0, errors: 0 };
+  const add = (k: string) => { counts[k] = (counts[k] ?? 0) + 1; };
+  const log = (event: string, message: string, extra: { level?: "info" | "warn" | "error"; jobId?: string; data?: unknown } = {}) => {
+    console.log(JSON.stringify({ severity: extra.level === "error" ? "ERROR" : extra.level === "warn" ? "WARNING" : "INFO", message: `jobserve: ${message}`, event: `jobserve_${event}`, runId: run.id, jobId: extra.jobId }));
+    return store.logEvent({ runId: run.id, event, message, ...extra });
+  };
+
+  /** Keep what the page showed, so a problem can be understood later. */
+  const capture = async (event: string, jobId?: string, image = true) => {
+    try { await store.saveSnapshot({ runId: run.id, jobId, event, ...(await client.snapshot(image)) }); } catch (e) { console.error("jobserve: couldn't save a page capture", e); }
+  };
+  const since = (t: number) => Date.now() - t;
+
+  try {
+    await store.clearOldScreenshots();
+    const gaps = missingProfile(settings.profile);
+    if (gaps.length) throw new Error(`Set up isn't finished. Missing: ${gaps.join(", ")}`);
+    let account = "";
+    if (deps.drive) {
+      const d = await deps.drive(settings.cv_prefix);
+      account = d.email;
+      await store.syncDriveCvs(await Promise.all(d.cvs.map(async (c) => ({ ...c, text: (await readCv(c.docx)).text }))));
+      await log("cvs", `Google Drive: ${d.cvs.length} CVs starting "${settings.cv_prefix}"`, { level: d.cvs.length ? "info" : "warn", data: { cvs: d.cvs.map((c) => ({ name: c.name, modified: c.modified })) } });
+    }
+    const cvs = await store.loadCvs();
+    if (!cvs.length) throw new Error(`No CVs to work from. Share the folder holding your "${settings.cv_prefix}…" files with ${account || "the service's account"}`);
+    const confirmed = await store.confirmedSkills();
+    const custom = await store.customAnswers();
+    const name = `${settings.profile.first_name} ${settings.profile.last_name}`.trim();
+    const filename = `${name.replace(/[^\p{L}\p{N} .-]/gu, "")} CV.docx`;
+
+    await log("run_start", `Started in ${run.mode} mode`, { data: { keywords: settings.keywords, apply_to: settings.apply_to, cvs: cvs.map((c) => c.name) } });
+    await client.open();
+
+    const jobs = new Map<string, string[]>();
+    for (const keyword of settings.keywords) {
+      const t0 = Date.now();
+      const r = await client.search(keyword);
+      for (const id of r.ids) jobs.set(id, [...(jobs.get(id) ?? []), keyword]);
+      const short = r.total > r.ids.length;
+      await log("search", `${keyword}: ${r.total} jobs in the last day${short ? `, only ${r.ids.length} listed` : ""}`, { level: short ? "warn" : "info", data: { keyword, total: r.total, listed: r.ids.length, ms: since(t0) } });
+    }
+    counts.found = jobs.size;
+    const settled = await store.settledJobs([...jobs.keys()], run.mode);
+    counts.already_done = settled.size;
+
+    let unclear = 0;
+    for (const [id, keywords] of jobs) {
+      if (settled.has(id)) continue;
+      let pressed = false;
+      let step = "details"; // named in the log if this job fails
+      const t0 = Date.now();
+      try {
+        const job = await client.detail(id);
+        await store.saveJob({ ...job, runId: run.id, keywords });
+        if (job.applyMode !== "onsite") {
+          add("external");
+          await store.setJob(id, "skipped", { reason: job.applyMode === "external" ? "Applies on another site" : "No Apply button found" });
+          await log("skipped", `${job.title}: ${job.applyMode === "external" ? "applies on another site" : "no Apply button found"}`, { jobId: id });
+          continue;
+        }
+        add("onsite");
+
+        step = "form";
+        const fields = await client.openForm(id);
+        await log("form", `${job.title}: form has ${fields.length} fields, ${fields.filter((f) => f.required).length} required`, { jobId: id, data: { fields: fields.map((f) => ({ code: f.code, label: f.label, type: f.type, required: f.required, known: isKnown(f) })) } });
+        const changed = await store.recordQuestions(id, fields.filter((f) => /^Q\d/.test(f.code)).map((f) => ({ ...f, known: isKnown(f) })));
+        if (changed.length) {
+          counts.form_changes! += changed.length;
+          await log("form_changed", `${job.title}: ${changed.map((c) => `${c.what}: "${c.label}"`).join("; ")}`, { level: "warn", jobId: id, data: { changes: changed } });
+        }
+        const { missing } = planForm(fields, settings.profile, custom, "");
+        // A required covering letter is written later, so it isn't a missing answer.
+        const unanswered = missing.filter((f) => f.code !== "COVER_TEXT");
+        if (unanswered.length) {
+          add("needs_answer");
+          const q = unanswered.map((f) => f.label).join("; ");
+          await store.setJob(id, "needs_answer", { reason: `Needs your answer: ${q}` });
+          await log("needs_answer", `${job.title}: needs an answer to "${q}"`, { level: "warn", jobId: id, data: { codes: unanswered.map((f) => f.code) } });
+          continue;
+        }
+
+        step = "cv";
+        const t = await tailor(job, cvs, name, confirmed);
+        await store.recordMissingSkills(id, t.skills.missing);
+        const plan = planForm(fields, settings.profile, custom, t.coverLetter);
+        await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, coverLetter: t.coverLetter, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
+        await log("cv", `${job.title}: CV tailored, ${t.changes.length} paragraphs changed, ${t.rejected.length} rejected, fit ${t.fit}`, { jobId: id, data: { fit: t.fit, fit_reason: t.fitReason, base_cv: cvs.find((c) => c.id === t.cvId)?.name, headline: t.headline, skills: t.skills, rejected: t.rejected.map((r) => r.reason) } });
+        if (settings.apply_to === "good_fit" && t.fit < FIT_THRESHOLD) {
+          add("skipped");
+          await store.setJob(id, "skipped", { reason: `Fit ${t.fit}: ${t.fitReason}` });
+          await log("skipped", `${job.title}: fit ${t.fit} is below ${FIT_THRESHOLD}`, { jobId: id });
+          continue;
+        }
+
+        step = "fill";
+        const wrong = await client.fill(plan, { filename, docx: t.docx });
+        if (wrong.length) throw new Error(`These fields didn't fill in properly: ${wrong.join(", ")}`);
+        const check = await client.check();
+        if (check.unrecognised.length) {
+          add("form_changes");
+          await log("form_changed", `${job.title}: the form has fields this service doesn't know: ${check.unrecognised.join("; ")}`, { level: "warn", jobId: id, data: check });
+          await capture("form_changed", id);
+        }
+        if (check.blank.length) {
+          add("needs_answer");
+          await store.setJob(id, "needs_answer", { reason: `Required but still blank: ${check.blank.join("; ")}` });
+          await log("needs_answer", `${job.title}: not sent, required fields still blank: ${check.blank.join("; ")}`, { level: "warn", jobId: id, data: check });
+          continue;
+        }
+        if (run.mode === "test") {
+          add("test_ready");
+          await store.setJob(id, "test_ready", { reason: "Filled in, not submitted (test mode)" });
+          await log("test_ready", `${job.title}: form filled in, not submitted (test mode)`, { jobId: id, data: { filled: plan.fills.map((f) => f.field.code), left_blank: plan.unknownOptional.map((f) => f.label), ms: since(t0) } });
+          continue;
+        }
+
+        await store.setJob(id, "submitting", { addAttempt: true }); // saved first: whatever happens next, this job isn't tried again
+        pressed = true;
+        step = "apply";
+        await log("applying", `${job.title}: pressing Apply`, { jobId: id, data: { filled: plan.fills.map((f) => f.field.code), left_blank: plan.unknownOptional.map((f) => f.label) } });
+        const r = await client.submit();
+        await capture(r.outcome, id, r.outcome !== "submitted");
+        if (r.outcome === "submitted") {
+          unclear = 0; add("submitted");
+          await store.setJob(id, "submitted", { resultText: r.text });
+          await log("submitted", `Applied: ${job.title}${job.agency ? ` (${job.agency})` : ""}`, { jobId: id, data: { ms: since(t0) } });
+        } else if (r.outcome === "rejected") {
+          unclear++; add("rejected");
+          const why = `JobServe gave the form back: ${r.text.slice(0, 200)}${r.blank?.length ? ` (blank: ${r.blank.join("; ")})` : ""}`;
+          await store.setJob(id, "rejected", { reason: why, resultText: r.text }); // not sent, so it's tried again next run
+          await log("rejected", `${job.title}: ${why}`, { level: "warn", jobId: id, data: { text: r.text, blank: r.blank, filled: plan.fills.map((f) => f.field.code) } });
+          if (unclear >= MAX_UNCLEAR) throw new BlockedError(`JobServe gave ${MAX_UNCLEAR} forms back in a row, so the run stopped: ${r.text.slice(0, 150)}`);
+        } else {
+          unclear++; add("unconfirmed");
+          const why = "JobServe didn't show a clear confirmation";
+          await store.setJob(id, "unconfirmed", { reason: why, resultText: r.text });
+          await log("unconfirmed", `${job.title}: ${why}`, { level: "warn", jobId: id, data: { text: r.text } });
+          if (unclear >= MAX_UNCLEAR) throw new BlockedError(`${MAX_UNCLEAR} applications in a row weren't confirmed, so the run stopped`);
+        }
+      } catch (err) {
+        const message = (err as Error).message.split("\n")[0]!;
+        if (unclear < MAX_UNCLEAR) await capture(err instanceof BlockedError ? "blocked" : "error", id);
+        if (err instanceof BlockedError) {
+          if (pressed && unclear < MAX_UNCLEAR) await store.setJob(id, "unconfirmed", { reason: message });
+          throw err;
+        }
+        add("errors");
+        if (pressed) await store.setJob(id, "unconfirmed", { reason: `Something failed after Apply: ${message}` });
+        else await store.setJob(id, "error", { reason: message, addAttempt: true });
+        await log("job_error", `Job ${id} failed at step "${step}": ${message}`, { level: "error", jobId: id, data: { step, ms: since(t0), stack: (err as Error).stack?.split("\n").slice(0, 6) } });
+      }
+    }
+    await store.finishRun(run.id, "done", counts);
+    await log("run_done", `Finished: ${counts.found} jobs found, ${run.mode === "live" ? `${counts.submitted} applied for` : `${counts.test_ready} forms filled in (test mode)`}`, { data: counts });
+  } catch (err) {
+    const message = (err as Error).message.split("\n")[0]!;
+    const blocked = err instanceof BlockedError;
+    if (counts.found === 0) await capture("run_stopped"); // failed before reaching any job
+    await store.finishRun(run.id, blocked ? "blocked" : "failed", counts, message);
+    await log(blocked ? "run_blocked" : "run_failed", message, { level: "error", data: counts });
+  } finally {
+    await client.close();
+  }
+  return counts;
+}

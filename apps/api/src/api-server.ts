@@ -3,6 +3,7 @@ import { closeDb, recoverInterruptedRuns } from "@cas/db";
 import { setPipelineLogger } from "@cas/ingest";
 import { buildApp } from "./app";
 import { config } from "./config";
+import { startJobserveScheduler } from "./jobserve/scheduler";
 
 export async function startApi() {
   const app = await buildApp();
@@ -17,9 +18,11 @@ export async function startApi() {
   }
 
   await app.listen({ port: config.port, host: "0.0.0.0" });
+  const stopJobserve = startJobserveScheduler(app.log);
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, async () => {
+      stopJobserve();
       await app.close();
       await closeDb();
       process.exit(0);

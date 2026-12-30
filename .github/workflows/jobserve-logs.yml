@@ -1,0 +1,44 @@
+name: JobServe logs
+
+# Prints the JobServe service's diagnostics (personal data masked) so they can be read with `gh run view --log`
+# from anywhere with repo access. Read-only. Start it with:
+#   gh workflow run jobserve-logs.yml -f minutes=1440 -f level=warn
+#   gh workflow run jobserve-logs.yml -f job=<jobserve_id>
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes: { description: "How far back to look, in minutes", default: "1440" }
+      level: { description: "info, warn or error", default: "info" }
+      run: { description: "Only this run id", default: "" }
+      job: { description: "One job's whole history (JobServe id)", default: "" }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Read logs
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          REGION: ${{ vars.GCP_REGION }}
+          MINUTES: ${{ inputs.minutes }}
+          LEVEL: ${{ inputs.level }}
+          RUN: ${{ inputs.run }}
+          JOB: ${{ inputs.job }}
+        run: |
+          set -euo pipefail
+          [[ "$MINUTES" =~ ^[0-9]+$ && "$LEVEL" =~ ^(info|warn|error)$ && "$RUN" =~ ^[0-9a-fA-F-]*$ && "$JOB" =~ ^[0-9A-F]*$ ]] || { echo "::error::Unexpected input"; exit 1; }
+          TOKEN="$(gcloud secrets versions access latest --secret=ADMIN_TOKEN --project "$PROJECT")"
+          echo "::add-mask::$TOKEN"
+          URL="$(gcloud run services describe cas-api --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
+          if [ -n "$JOB" ]; then P="jobs/$JOB?redact=1"; else P="?redact=1&minutes=$MINUTES&level=$LEVEL&runId=$RUN"; fi
+          curl -fsS -H "Authorization: Bearer $TOKEN" "$URL/api/ops/jobserve/$P" | jq .

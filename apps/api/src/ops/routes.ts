@@ -4,6 +4,7 @@
 import { bearerAllowed } from "../auth";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config";
+import { jobserveOpsRoutes } from "./jobserve";
 import { cloudRunLogs, listings, pipelineRuns, recentNotifications, status, twilioActivity, vapiCalls } from "./sources";
 
 const clamp = (v: unknown, min: number, max: number, dflt: number) => {
@@ -46,8 +47,13 @@ export async function opsRoutes(app: FastifyInstance) {
       "/api/ops/notifications?minutes=60&limit=50": "texts, alert calls and emails we tried to send, with status and error",
       "/api/ops/pipeline?minutes=180&limit=5&runId=": "recent pipeline runs (crawls, embeds, provisioning) with every step, status, timing and error",
       "/api/ops/listings?business=<slug>&limit=200": "a business's listings (ref, address, area, postcode, beds, rent, status), to check what the agent could have offered",
+      "/api/ops/jobserve?minutes=1440&level=&runId=&jobId=&status=": "JobServe applications (a separate service): runs, log, jobs, unknown questions. Not included in /all",
+      "/api/ops/jobserve/jobs/<jobserve_id>": "one job's whole history: form, answers, CV edits, log and page captures",
+      "/api/ops/jobserve/snapshots?runId=": "page captures; add /<id>/image for the screenshot",
     },
   }));
+
+  await app.register(jobserveOpsRoutes, { prefix: "/jobserve" });
 
   app.get("/status", { logLevel: "warn" }, async () => status());
 
