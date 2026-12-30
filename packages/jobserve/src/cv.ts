@@ -138,11 +138,14 @@ const hasWord = (text: string, w: string) => new RegExp(`(^|[^A-Za-z0-9])${w.rep
 
 /**
  * What to put in brackets after a real job title: "AWS Development" for an AWS Developer advert. Only confirmed kinds of work,
- * from the advert's title first, then its text; two at most. The title itself never changes.
+ * from the advert's title first, then its text, then the search that found it, so every job found gets one. Two at most.
+ * The title itself never changes.
  */
-export function focusFor(job: Pick<JobDetail, "title" | "description">, confirmed: string[]): string | null {
+export function focusFor(job: Pick<JobDetail, "title" | "description">, confirmed: string[], foundBy: string[] = []): string | null {
   const inTitle = confirmed.filter((f) => hasWord(job.title, f));
-  const picked = (inTitle.length ? inTitle : confirmed.filter((f) => hasWord(job.description, f))).slice(0, 2);
+  const inText = confirmed.filter((f) => hasWord(job.description, f));
+  const bySearch = confirmed.filter((f) => foundBy.some((k) => k.toLowerCase() === f.toLowerCase()));
+  const picked = (inTitle.length ? inTitle : inText.length ? inText : bySearch).slice(0, 2);
   if (!picked.length) return null;
   const kind = !inTitle.length ? "" : /develop/i.test(job.title) ? " Development" : /engineer/i.test(job.title) ? " Engineering" : "";
   return picked.join(" and ") + kind;
@@ -218,7 +221,7 @@ export const fallbackLetter = (job: JobDetail, name: string) =>
 
 const hasPhrase = (text: string, skill: string) => { const set = wordSet(text); return skill.split(/[\s/]+/).filter(Boolean).every((w) => mentions(set, w)); };
 
-export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[] = [], focus: string[] = [], m?: Model): Promise<Tailored> {
+export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[] = [], focus: string[] = [], foundBy: string[] = [], m?: Model): Promise<Tailored> {
   const using = m ?? (await model());
   const base = await chooseCv(job, cvs, using);
   const { paragraphs, text } = await readCv(base.docx);
@@ -235,7 +238,7 @@ export async function tailorCv(job: JobDetail, cvs: BaseCv[], name: string, conf
     const roles = output.roles.filter((r, i, all) => paragraphs[r.heading]?.text && (i === 0 || r.heading > all[i - 1]!.heading))
       .map((r, i, all) => ({ heading: r.heading, title: r.title.trim(), details: r.details.filter((d) => d > r.heading && d < (all[i + 1]?.heading ?? paragraphs.length) && paragraphs[d]?.text) }));
     const older = roles.slice(2);
-    const bracket = focusFor(job, focus);
+    const bracket = focusFor(job, focus, foundBy);
     const titles = !bracket ? [] : roles.slice(0, 2)
       .filter((r) => r.title.length > 3 && !r.title.includes("(") && paragraphs[r.heading]!.text.includes(r.title) && !hasWord(r.title, bracket.split(" ")[0]!))
       .map((r) => ({ index: r.heading, from: r.title, to: `${r.title} (${bracket})` }));
