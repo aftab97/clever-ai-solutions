@@ -136,9 +136,9 @@ export async function setJob(id: string, status: JobserveJobStatus, f: { reason?
     attempts = attempts + ${f.addAttempt ? 1 : 0}, applied_at = case when ${status} = 'submitting' then now() else applied_at end, updated_at = now() where jobserve_id = ${id}`;
 }
 
-export async function saveApplication(id: string, a: { cvId: string; fit: number; docx: Buffer; changes: unknown; skills: unknown; coverLetter: string; form: unknown; answers: unknown }) {
+export async function saveApplication(id: string, a: { cvId: string; fit: number; docx: Buffer; changes: unknown; skills: unknown; form: unknown; answers: unknown }) {
   const sql = db();
-  await sql`update jobserve_jobs set cv_id = ${a.cvId}, fit = ${a.fit}, cv_docx = ${a.docx}, cv_changes = ${sql.json(a.changes as never)}, skills = ${sql.json(a.skills as never)}, cover_letter = ${a.coverLetter},
+  await sql`update jobserve_jobs set cv_id = ${a.cvId}, fit = ${a.fit}, cv_docx = ${a.docx}, cv_changes = ${sql.json(a.changes as never)}, skills = ${sql.json(a.skills as never)}, cover_letter = null,
     form = ${sql.json(a.form as never)}, answers = ${sql.json(a.answers as never)}, updated_at = now() where jobserve_id = ${id}`;
 }
 

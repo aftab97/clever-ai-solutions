@@ -212,8 +212,12 @@ export class JobserveClient {
   /** Press Apply once and read what JobServe says. Never retried: a second press could apply twice. */
   async submit(): Promise<SubmitResult> {
     const before = this.page.url();
+    // The form has two Apply buttons that send the same fields, but JobServe is told which was pressed. The lower one comes
+    // after the optional answers (name, phone, notice), so use it; the upper one only if a form has no other.
+    const lower = this.page.locator("#btn2");
+    const apply = (await lower.count()) && (await lower.isVisible()) ? lower : this.page.locator("#btn1");
     this.lastDialog = "";
-    await Promise.all([this.page.waitForLoadState("load").catch(() => {}), this.page.locator("#btn1").click()]);
+    await Promise.all([this.page.waitForLoadState("load").catch(() => {}), apply.click()]);
     await this.page.waitForFunction(`location.href !== ${JSON.stringify(before)} || !document.getElementById('btn1')`, undefined, { timeout: 30_000 }).catch(() => {});
     await this.page.waitForLoadState("load").catch(() => {});
     if (await this.page.locator(CAPTCHA).count()) throw new BlockedError("JobServe showed a CAPTCHA after Apply");

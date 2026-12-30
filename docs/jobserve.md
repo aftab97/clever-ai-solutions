@@ -31,6 +31,8 @@ the run, and what's left is picked up next time. `max_per_run` caps a run.
 
 ## Forms that change
 
+No covering letter is written. JobServe pre-fills that box with its own short one, which is left as it is. The lower of the two Apply buttons is pressed.
+
 Nothing is guessed. A required question without an answer holds that job (`needs_answer`) and appears in the summary email; answering it once
 covers every later form. Before Apply, the form is compared with what we understood: fields we don't know and required ones still blank are
 logged as `form_changed` with a screenshot. If JobServe hands the form back, the job is `rejected` with its message and the blank fields, and is
