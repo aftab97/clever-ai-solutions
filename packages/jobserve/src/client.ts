@@ -96,7 +96,8 @@ export class JobserveClient {
   }
 
   /** Jobs posted within the last day for one keyword. JobServe lists 100 at most, so bigger results are split by job type. */
-  async search(keyword: string): Promise<SearchResult> {
+  async search(keyword: string, contractsOnly = false): Promise<SearchResult> {
+    if (contractsOnly) return this.searchOnce(keyword, "2");
     const all = await this.searchOnce(keyword, "15");
     if (all.total <= all.ids.length) return all;
     const ids = new Set(all.ids);

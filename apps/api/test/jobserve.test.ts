@@ -113,8 +113,17 @@ const limited = await runWith({}, async () => { throw new Error("Rate limit reac
 assert.equal(limited.errors, 3);
 const last = (await store.listRuns(1))[0]!;
 assert.deepEqual([last.status, /3 times in a row.*Rate limit/.test(last.error!)], ["failed", true]);
+// Contracts only: anything else is skipped, unless he picked it himself or turns the setting off.
+await sql`delete from jobserve_jobs`;
+client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: `Type ${id}`, jobType: id === batch[0] ? "Contract" : id === batch[1] ? "Contract/Permanent" : "Permanent" });
+const contracts = await runWith({}, tailor);
+assert.deepEqual([contracts.test_ready, contracts.not_contract], [1, 4]);
+assert.equal((await one("test", batch[2]!)).test_ready, 1, "a job picked by link is done whatever its type");
+assert.equal((await call("PUT", "/api/admin/jobserve/settings", { contracts_only: false })).body.contracts_only, false);
+await sql`delete from jobserve_jobs`;
+assert.equal((await runWith({ contracts_only: false }, tailor)).test_ready, 5);
 client.detail = detail;
-console.log("✓ single job, run limit, AI limit");
+console.log("✓ single job, run limit, AI limit, contracts only");
 
 // Skills he doesn't have on paper are listed, and only usable once he says where he used them.
 assert.equal((await call("PUT", "/api/admin/jobserve/skills", { key: "kubernetes", has: true })).status, 400);

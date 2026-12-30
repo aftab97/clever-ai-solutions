@@ -33,7 +33,7 @@ export function cleanSettings(input: Partial<JobserveSettings>, current: Jobserv
   const mode = input.mode ?? current.mode, apply_to = input.apply_to ?? current.apply_to;
   if (mode !== "test" && mode !== "live") throw bad("Mode must be test or live");
   if (apply_to !== "all" && apply_to !== "good_fit") throw bad("Choose all jobs or good fits");
-  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
+  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, contracts_only: Boolean(input.contracts_only ?? current.contracts_only), cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
 }
 
 const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from Google Drive when a run starts

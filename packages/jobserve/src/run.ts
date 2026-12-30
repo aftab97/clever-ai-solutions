@@ -57,7 +57,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
     const name = `${settings.profile.first_name} ${settings.profile.last_name}`.trim();
     const filename = `${name.replace(/[^\p{L}\p{N} .-]/gu, "")} CV.docx`;
 
-    await log("run_start", `Started in ${run.mode} mode`, { data: { keywords: settings.keywords, apply_to: settings.apply_to, cvs: cvs.map((c) => c.name) } });
+    await log("run_start", `Started in ${run.mode} mode`, { data: { keywords: settings.keywords, apply_to: settings.apply_to, contracts_only: settings.contracts_only, cvs: cvs.map((c) => c.name) } });
     await client.open();
 
     const jobs = new Map<string, string[]>();
@@ -67,10 +67,10 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
       await log("single_job", `Just one job: ${run.only_job}`, { jobId: id });
     } else for (const keyword of settings.keywords) {
       const t0 = Date.now();
-      const r = await client.search(keyword);
+      const r = await client.search(keyword, settings.contracts_only);
       for (const id of r.ids) jobs.set(id, [...(jobs.get(id) ?? []), keyword]);
       const short = r.total > r.ids.length;
-      await log("search", `${keyword}: ${r.total} jobs in the last day${short ? `, only ${r.ids.length} listed` : ""}`, { level: short ? "warn" : "info", data: { keyword, total: r.total, listed: r.ids.length, ms: since(t0) } });
+      await log("search", `${keyword}: ${r.total} ${settings.contracts_only ? "contracts" : "jobs"} in the last day${short ? `, only ${r.ids.length} listed` : ""}`, { level: short ? "warn" : "info", data: { keyword, total: r.total, listed: r.ids.length, ms: since(t0) } });
     }
     counts.found = jobs.size;
     // A job picked by hand can be tested again, but one already applied for is never sent twice.
@@ -92,6 +92,13 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           add("external");
           await store.setJob(id, "skipped", { reason: job.applyMode === "external" ? "Applies on another site" : "No Apply button found" });
           await log("skipped", `${job.title}: ${job.applyMode === "external" ? "applies on another site" : "no Apply button found"}`, { jobId: id });
+          continue;
+        }
+        // JobServe's servers sometimes lose a search's filters, so each advert's own type is checked too.
+        if (settings.contracts_only && !run.only_job && job.jobType && !/^contract$/i.test(job.jobType)) {
+          add("not_contract");
+          await store.setJob(id, "skipped", { reason: `Not a contract (${job.jobType})` });
+          await log("skipped", `${job.title}: not a contract (${job.jobType})`, { jobId: id });
           continue;
         }
         add("onsite");

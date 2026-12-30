@@ -29,6 +29,8 @@ export interface JobserveSettings {
   keywords: string[];
   /** all = every job that takes applications on JobServe itself; good_fit = only those scoring FIT_THRESHOLD or more. */
   apply_to: "all" | "good_fit";
+  /** Only jobs JobServe lists as "Contract". Jobs picked by hand with a link are done whatever their type. */
+  contracts_only: boolean;
   /** Most new jobs to deal with in one run; null = no limit. The rest wait for the next run. */
   max_per_run: number | null;
   /** Google Drive files whose name starts with this are the base CVs. */
@@ -58,6 +60,7 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   run_times: ["12:00", "16:00"],
   keywords: ["AI", "AWS", "React", "Azure", "GCP", "NodeJS", "Node"],
   apply_to: "all",
+  contracts_only: true, // asked for by Aftab, 30 Dec 2026
   max_per_run: null,
   cv_prefix: "Aftab Alam CV",
   recent_employers: ["Capgemini", "Flexera"],

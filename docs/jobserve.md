@@ -1,7 +1,7 @@
 # JobServe applications (`cas-jobserve`)
 
 Aftab's own job search, kept apart from the receptionist product. Twice a day it searches JobServe for jobs posted in the
-last day, tailors a copy of his closest CV to each one that takes applications on JobServe itself, fills in the form and
+last day (contracts only, unless `contracts_only` is false), tailors a copy of his closest CV to each one that takes applications on JobServe itself, fills in the form and
 (in live mode) applies. Runs at 12:00 and 16:00 London time once switched on, or whenever asked. There's no page for it:
 everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh workflow run jobserve.yml -f action=run`).
 
