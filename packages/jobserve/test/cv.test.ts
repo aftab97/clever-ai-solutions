@@ -69,9 +69,9 @@ assert.equal(unsupported("Engineer with Kubernetes on AWS.", cv.text), "Kubernet
 assert.equal(unsupported("Ten years, including 12 leading teams.", cv.text), "12");
 assert.equal(unsupported("Deep experience of kubernetes.", cv.text, "You must know Kubernetes well."), "kubernetes", "lower case doesn't slip past");
 const own = "Built feature-branch environments and scaled LLM platforms\nAdvised engineering leadership\nRAG, embeddings, fine-tuning";
-const asks = ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", "Scalability", "LLMs", "Fine-tuning"];
-assert.deepEqual(asks.map((x) => hasPhrase(own, x)), [false, false, false, true, true, true], "words scattered over the CV don't make a skill");
-assert.deepEqual(asks.map((x) => unbacked(`Designed ${x.toLowerCase()} for clients`, asks, own)), ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", null, null, null], "plain-word skills don't slip past either");
+const wanted = ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", "Scalability", "LLMs", "Fine-tuning"];
+assert.deepEqual(wanted.map((x) => hasPhrase(own, x)), [false, false, false, true, true, true], "words scattered over the CV don't make a skill");
+assert.deepEqual(wanted.map((x) => unbacked(`Designed ${x.toLowerCase()} for clients`, wanted, own)), ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", null, null, null], "plain-word skills don't slip past either");
 console.log("✓ unsupported claims are caught");
 
 const recent = "Lead / AI (Contractor)Feb 2025 - Present\nCapgemini\nBuilt Neo\nLeadJune 2024 - Feb 2025\nFlexera\nDeveloperNov 2020 - June 2021\nSABS Travel Technology\nBuilt a travel-booking app";
