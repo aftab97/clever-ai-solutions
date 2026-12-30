@@ -31,6 +31,8 @@ export interface JobserveSettings {
   apply_to: "all" | "good_fit";
   /** With good_fit: the lowest score, 0 to 100, to apply for. Close experience (Azure for an AWS job) counts nearly in full. */
   min_fit: number;
+  /** With good_fit: a job whose title names one of these is applied for whatever it scores. They're searched for as well as `keywords`. */
+  always_apply: string[];
   /** Only jobs JobServe lists as "Contract". Jobs picked by hand with a link are done whatever their type. */
   contracts_only: boolean;
   /** Most new jobs to deal with in one run; null = no limit. The rest wait for the next run. */
@@ -62,6 +64,7 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   keywords: ["AI", "AWS", "React", "Azure", "GCP", "NodeJS", "Node"],
   apply_to: "all",
   min_fit: 60,
+  always_apply: ["AWS", "Azure", "GCP", "React", "NodeJS", "Frontend", "Full Stack", "Fullstack", "AWS Solutions Architect"], // asked for by Aftab, 30 Dec 2026
   contracts_only: true, // asked for by Aftab, 30 Dec 2026
   max_per_run: null,
   cv_prefix: "Aftab Alam CV",

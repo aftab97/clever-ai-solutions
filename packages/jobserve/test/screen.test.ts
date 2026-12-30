@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { MockLanguageModelV4 } from "ai/test";
 import type { JobDetail } from "../src/client";
 import { cleanTitle } from "../src/client";
-import { experience, score, screenJob } from "../src/screen";
+import { DEFAULT_JOBSERVE_SETTINGS } from "@cas/shared";
+import { alwaysApply, experience, score, screenJob, searchTerms } from "../src/screen";
 
 const NONE = "None but prepared to undertake security clearance";
 const need = (skill: string, match: "direct" | "transferable" | "none") => ({ skill, match, from: "" });
@@ -32,6 +33,13 @@ const languageModel = new MockLanguageModelV4({ doGenerate: async (o: unknown) =
 assert.equal((await screenJob(job, cvs, NONE, [{ skill: "Kafka", where_used: "Example Ltd" }], ["GCP"], { languageModel, provider: "test", model: "mock" })).fit, 85);
 assert.ok(["Designs on Azure", "Kafka (Example Ltd)", "GCP", "AWS Developer"].every((x) => asked.includes(x)));
 console.log("✓ judged on all his CVs together");
+
+const always = DEFAULT_JOBSERVE_SETTINGS.always_apply, named = (t: string) => alwaysApply(t, always);
+for (const [title, want] of [["Senior AWS Developer", "AWS"], ["Azure Integration Engineer - Kafka", "Azure"], ["Google Cloud Engineer", "GCP"], ["React.js Developer", "React"], ["Node Developer", "NodeJS"], ["Node.js Engineer", "NodeJS"],
+  ["Front-End Developer", "Frontend"], ["Front End Engineer", "Frontend"], ["Full-Stack Engineer", "Full Stack"], ["FULLSTACK DEVELOPER", "Full Stack"],
+  ["Reactor Engineer", null], ["Java Developer", null], ["Azure Project Manager", null], ["AWS Product Owner", null], ["Business Analyst (Azure)", null]] as const) assert.equal(named(title), want, title);
+assert.deepEqual(searchTerms(["AI", "aws", "Node"], ["AWS", "Full Stack"]), ["AI", "aws", "Node", "Full Stack"]);
+console.log("✓ titles that are always applied for");
 
 assert.deepEqual(["Job Title: Senior Project Manager", "Role - AWS Developer", "Position Architect", "Title:"].map(cleanTitle), ["Senior Project Manager", "AWS Developer", "Position Architect", "Title:"]);
 console.log("✓ labels taken off job titles");

@@ -6,7 +6,7 @@ import { BlockedError, type JobDetail, type JobserveClient } from "./client";
 import { outOfDate, readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
 import type { StoredCv, saveTailoredCv } from "./bucket";
 import { isKnown, planForm } from "./form";
-import { screenJob, type Screening } from "./screen";
+import { alwaysApply, screenJob, searchTerms, type Screening } from "./screen";
 
 export interface RunDeps {
   client: Pick<JobserveClient, "open" | "close" | "resolve" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
@@ -74,16 +74,17 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
 
     const jobs = new Map<string, string[]>();
     let failedSearches = 0;
+    const terms = settings.apply_to === "good_fit" ? searchTerms(settings.keywords, settings.always_apply) : settings.keywords;
     if (run.only_job) {
       const id = await client.resolve(run.only_job);
       jobs.set(id, []);
       await log("single_job", `Just one job: ${run.only_job}`, { jobId: id });
-    } else for (const keyword of settings.keywords) {
+    } else for (const keyword of terms) {
       const t0 = Date.now();
       let r;
       try { r = await client.search(keyword, settings.contracts_only); } catch (err) {
         // One keyword that won't search shouldn't lose the others. A refusal still stops the run.
-        if (err instanceof BlockedError || ++failedSearches === settings.keywords.length) throw err;
+        if (err instanceof BlockedError || ++failedSearches === terms.length) throw err;
         await log("search_failed", `${keyword}: ${(err as Error).message.split("\n")[0]}`, { level: "warn", data: { keyword, ms: since(t0) } });
         continue;
       }
@@ -131,7 +132,11 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
 
         // Judged before the form is opened or a CV written. A job he picked by link is his own choice, so it isn't judged.
         let fit: Screening | null = null;
-        if (settings.apply_to === "good_fit" && !run.only_job) {
+        const named = settings.apply_to === "good_fit" && !run.only_job ? alwaysApply(job.title, settings.always_apply) : null;
+        if (named) {
+          add("title_match");
+          await log("title_match", `${job.title}: the title says ${named}, so it's always applied for`, { jobId: id, data: { keyword: named } });
+        } else if (settings.apply_to === "good_fit" && !run.only_job) {
           step = "cv"; // the same AI service, so its failures count together
           fit = await screen(job, cvs, settings.profile.clearance, confirmed, settings.confirmed_focus);
           cvFailures = 0;

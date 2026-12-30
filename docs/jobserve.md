@@ -15,7 +15,11 @@ everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh wor
 
 ## Which jobs it applies for
 
-With `apply_to: "good_fit"`, each advert is judged before its form is opened or a CV is written (`packages/jobserve/src/screen.ts`), against all his CVs together:
+With `apply_to: "good_fit"`, the title is checked first. If it names anything in `always_apply` (AWS, Azure, GCP, React, NodeJS, Frontend, Full Stack...),
+the job is applied for whatever it would score. Other spellings count ("Front-End", "Node.js", "Google Cloud"). Management, sales and business analyst titles
+don't qualify ("Azure Project Manager"): they're judged like the rest. These words are searched for as well as `keywords`.
+
+Every other advert is judged before its form is opened or a CV is written (`packages/jobserve/src/screen.ts`), against all his CVs together:
 
 - **Role first.** A different kind of job (project manager, product owner, security analyst, SAP...) scores 20 at most, whatever skills it mentions.
 - **Must-haves next.** The exact skill counts in full and a close equivalent (Azure for AWS, Angular for React) counts 85%. Nice-to-haves don't count.

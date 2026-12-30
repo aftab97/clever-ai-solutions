@@ -33,9 +33,10 @@ export function cleanSettings(input: Partial<JobserveSettings>, current: Jobserv
   const mode = input.mode ?? current.mode, apply_to = input.apply_to ?? current.apply_to;
   const min_fit = Math.round(Number(input.min_fit ?? current.min_fit));
   if (!(min_fit >= 0 && min_fit <= 100)) throw bad("The lowest fit must be 0 to 100");
+  const always_apply = [...new Set((input.always_apply ?? current.always_apply).map((k) => String(k).trim()).filter(Boolean))].slice(0, 30);
   if (mode !== "test" && mode !== "live") throw bad("Mode must be test or live");
   if (apply_to !== "all" && apply_to !== "good_fit") throw bad("Choose all jobs or good fits");
-  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, min_fit, contracts_only: Boolean(input.contracts_only ?? current.contracts_only), cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
+  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, min_fit, always_apply, contracts_only: Boolean(input.contracts_only ?? current.contracts_only), cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
 }
 
 const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from the CV bucket when a run starts

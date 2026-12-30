@@ -5,6 +5,25 @@ import { z } from "zod";
 import type { JobDetail } from "./client";
 import { advert, common, model, SECTION_TITLE, type BaseCv, type ConfirmedSkill, type Model } from "./cv";
 
+/** Spellings of the same thing, so "Front-End", "Node.js" and "Google Cloud" are recognised. */
+const plain = (s: string) => ` ${s.toLowerCase()
+  .replace(/\bfront[\s-]*end\b/g, "frontend").replace(/\bfull[\s-]*stack\b/g, "fullstack")
+  .replace(/\bnode(\s*\.?\s*js)?\b/g, "nodejs").replace(/\breact\s*\.?\s*js\b/g, "react")
+  .replace(/\bgoogle cloud( platform)?\b/g, "gcp").replace(/\bamazon web services\b/g, "aws")
+  .replace(/\bsolutions architect\b/g, "solution architect").replace(/[^a-z0-9+#]+/g, " ").trim()} `;
+
+/** Not engineering, whatever technology the title names: "Azure Project Manager" is judged like any other job. */
+const NOT_HANDS_ON = /\b(project|programme|program|product|delivery|account|sales) (manager|owner|director|executive)\b|\bbusiness analyst\b|\bscrum master\b/;
+
+/** The first always-apply keyword a job's title names, or null. */
+export function alwaysApply(title: string, keywords: string[]): string | null {
+  const t = plain(title);
+  return NOT_HANDS_ON.test(t) ? null : keywords.find((k) => plain(k).trim() && t.includes(plain(k))) ?? null;
+}
+
+/** Everything to search for: his keywords, then any always-apply ones they don't already have. */
+export const searchTerms = (keywords: string[], always: string[]) => [...keywords, ...always].filter((k, i, all) => all.findIndex((x) => x.toLowerCase() === k.toLowerCase()) === i);
+
 export type Match = "direct" | "transferable" | "none";
 export interface Screening { fit: number; reason: string; role: string; blocker: "different_role" | "clearance" | "specialist" | null; direct: string[]; transferable: string[]; missing: string[] }
 
