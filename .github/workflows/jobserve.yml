@@ -30,29 +30,18 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SA }}
       - uses: google-github-actions/setup-gcloud@v2
-      - name: JobServe
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Score past jobs again (reads only)
         env:
           PROJECT: ${{ vars.GCP_PROJECT_ID }}
-          REGION: ${{ vars.GCP_REGION }}
+          DB_POOL_SIZE: "1"
         run: |
           set -euo pipefail
-          ACTION="$(jq -r .inputs.action "$GITHUB_EVENT_PATH")"
-          TOKEN="$(gcloud secrets versions access latest --secret=ADMIN_TOKEN --project "$PROJECT")"
-          echo "::add-mask::$TOKEN"
-          URL="$(gcloud run services describe cas-api --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
-          jq -r .inputs.data "$GITHUB_EVENT_PATH" > /tmp/data
-          call() { # method path [body file]; prints the error message, never the body sent
-            code="$(curl -sS -o /tmp/out -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" ${3:+-H "Content-Type: application/json" --data-binary "@$3"} "$URL$2")"
-            [ "$code" -lt 400 ] || { echo "::error::$(jq -r '.error // "failed"' /tmp/out) ($code)"; exit 1; }
-          }
-          case "$ACTION" in
-            run) echo '{}' > /tmp/empty; call POST /api/admin/jobserve/run /tmp/empty; echo "Started run $(jq -r .id /tmp/out)" ;;
-            test-job|send-job)
-              jq -Rs --arg mode "$([ "$ACTION" = send-job ] && echo live || echo test)" '{job: gsub("\\s+"; ""), mode: $mode}' /tmp/data > /tmp/body
-              call POST /api/admin/jobserve/run /tmp/body; jq . /tmp/out ;;
-            logs) call GET "/api/ops/jobserve?redact=1&minutes=1440"; jq . /tmp/out ;;
-            job) ID="$(tr -cd '0-9A-F' < /tmp/data)"; call GET "/api/ops/jobserve/jobs/$ID?redact=1"; jq . /tmp/out ;;
-            settings) call PUT /api/admin/jobserve/settings /tmp/data; echo "Saved"; jq '{enabled, mode, run_times, apply_to, min_fit, contracts_only, keywords}' /tmp/out ;;
-            skill) call PUT /api/admin/jobserve/skills /tmp/data; echo "Saved" ;;
-            question) call PUT /api/admin/jobserve/questions /tmp/data; echo "Saved" ;;
-          esac
+          DATABASE_URL="$(gcloud secrets versions access latest --secret=DATABASE_URL_DIRECT --project "$PROJECT")"; echo "::add-mask::$DATABASE_URL"
+          OPENAI_API_KEY="$(gcloud secrets versions access latest --secret=OPENAI_API_KEY --project "$PROJECT")"; echo "::add-mask::$OPENAI_API_KEY"
+          export DATABASE_URL OPENAI_API_KEY
+          pnpm --filter @cas/jobserve exec tsx backtest.ts
