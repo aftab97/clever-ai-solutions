@@ -207,16 +207,16 @@ export async function answerSkill(key: string, has: boolean | null, whereUsed: s
 }
 
 // ------------------------------------------------------------------ CVs
-/** Make the stored copies match Google Drive. The originals are never written to. */
-export async function syncDriveCvs(cvs: { driveId: string; name: string; modified: string; docx: Buffer; text: string }[]) {
-  await db()`update jobserve_cvs set active = false where drive_id is not null and not (drive_id = any(${cvs.map((c) => c.driveId)}))`;
+/** Make the stored copies match the CV bucket. The originals are never written to. */
+export async function syncCvs(cvs: { sourceId: string; name: string; modified: string; docx: Buffer; text: string }[]) {
+  await db()`update jobserve_cvs set active = false where source_id is not null and not (source_id = any(${cvs.map((c) => c.sourceId)}))`;
   for (const c of cvs) {
-    await db()`insert into jobserve_cvs (drive_id, name, modified, docx, text) values (${c.driveId}, ${c.name}, ${c.modified}, ${c.docx}, ${c.text})
-      on conflict (drive_id) do update set name = excluded.name, modified = excluded.modified, docx = excluded.docx, text = excluded.text, active = true`;
+    await db()`insert into jobserve_cvs (source_id, name, modified, docx, text) values (${c.sourceId}, ${c.name}, ${c.modified}, ${c.docx}, ${c.text})
+      on conflict (source_id) do update set name = excluded.name, modified = excluded.modified, docx = excluded.docx, text = excluded.text, active = true`;
   }
 }
-export async function listCvs(): Promise<{ id: string; name: string; from_drive: boolean; modified: string | null }[]> {
-  return db()`select id, name, drive_id is not null as from_drive, modified from jobserve_cvs where active order by name`;
+export async function listCvs(): Promise<{ id: string; name: string; from_bucket: boolean; modified: string | null }[]> {
+  return db()`select id, name, source_id is not null as from_bucket, modified from jobserve_cvs where active order by name`;
 }
 export async function loadCvs(): Promise<{ id: string; name: string; docx: Buffer; text: string }[]> {
   return db()`select id, name, docx, text from jobserve_cvs where active order by name`;
@@ -226,5 +226,5 @@ export async function addCv(name: string, docx: Buffer, text: string): Promise<s
   return rows[0]!.id;
 }
 export async function deleteCv(id: string): Promise<boolean> {
-  return (await db()`delete from jobserve_cvs where id = ${id} and drive_id is null`).count > 0;
+  return (await db()`delete from jobserve_cvs where id = ${id} and source_id is null`).count > 0;
 }

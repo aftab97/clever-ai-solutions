@@ -4,13 +4,15 @@ import { jobserve as store } from "@cas/db";
 import { FIT_THRESHOLD, missingProfile, type JobserveSettings } from "@cas/shared";
 import { BlockedError, type JobDetail, type JobserveClient } from "./client";
 import { outOfDate, readCv, tailorCv, type BaseCv, type ConfirmedSkill, type Tailored } from "./cv";
-import type { DriveCv } from "./drive";
+import type { StoredCv, saveTailoredCv } from "./bucket";
 import { isKnown, planForm } from "./form";
 
 export interface RunDeps {
   client: Pick<JobserveClient, "open" | "close" | "resolve" | "search" | "detail" | "openForm" | "fill" | "submit" | "snapshot" | "check">;
-  /** Reads the base CVs from Google Drive. Left out in tests: the stored copies are used. */
-  drive?: (prefix: string) => Promise<{ cvs: DriveCv[]; email: string }>;
+  /** Reads the base CVs from the CV bucket. Left out in tests: the copies in the database are used. */
+  loadCvs?: (prefix: string) => Promise<StoredCv[]>;
+  /** Keeps the CV used for a job in the CV bucket, so Aftab can check it. */
+  saveCv?: (cv: Parameters<typeof saveTailoredCv>[0]) => Promise<string>;
   tailor?: (job: JobDetail, cvs: BaseCv[], name: string, confirmed: ConfirmedSkill[], focus: string[]) => Promise<Tailored>;
 }
 
@@ -32,18 +34,26 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
   const capture = async (event: string, jobId?: string, image = true) => {
     try { await store.saveSnapshot({ runId: run.id, jobId, event, ...(await client.snapshot(image)) }); } catch (e) { console.error("jobserve: couldn't save a page capture", e); }
   };
+  /** Never throws: by now the application may have gone, and the database has a copy of the CV anyway. */
+  const keepCv = async (folder: "applied" | "tested", job: JobDetail, docx: Buffer) => {
+    if (!deps.saveCv) return;
+    try {
+      const path = await deps.saveCv({ folder, jobId: job.id, title: job.title, agency: job.agency, docx });
+      await log("cv_saved", `${job.title}: CV saved as ${path}`, { jobId: job.id, data: { path } });
+    } catch (e) {
+      await log("cv_not_saved", `${job.title}: the CV couldn't be saved to the bucket: ${e instanceof Error ? e.message : e}`, { level: "warn", jobId: job.id });
+    }
+  };
   const since = (t: number) => Date.now() - t;
 
   try {
     await store.clearOldScreenshots();
     const gaps = missingProfile(settings.profile);
     if (gaps.length) throw new Error(`Set up isn't finished. Missing: ${gaps.join(", ")}`);
-    let account = "";
-    if (deps.drive) {
-      const d = await deps.drive(settings.cv_prefix);
-      account = d.email;
-      await store.syncDriveCvs(await Promise.all(d.cvs.map(async (c) => ({ ...c, text: (await readCv(c.docx)).text }))));
-      await log("cvs", `Google Drive: ${d.cvs.length} CVs starting "${settings.cv_prefix}"`, { level: d.cvs.length ? "info" : "warn", data: { cvs: d.cvs.map((c) => ({ name: c.name, modified: c.modified })) } });
+    if (deps.loadCvs) {
+      const files = await deps.loadCvs(settings.cv_prefix);
+      await store.syncCvs(await Promise.all(files.map(async (c) => ({ ...c, text: (await readCv(c.docx)).text }))));
+      await log("cvs", `CV bucket: ${files.length} CVs starting "${settings.cv_prefix}"`, { level: files.length ? "info" : "warn", data: { cvs: files.map((c) => ({ name: c.name, modified: c.modified })) } });
     }
     const cvs: BaseCv[] = [];
     for (const cv of await store.loadCvs()) {
@@ -51,7 +61,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
       if (why) await log("cv_ignored", `"${cv.name}" isn't used: ${why}`, { level: "warn" });
       else cvs.push(cv);
     }
-    if (!cvs.length) throw new Error(`No up-to-date CVs to work from. Share the folder holding your "${settings.cv_prefix}…" files with ${account || "the service's account"}`);
+    if (!cvs.length) throw new Error(`No up-to-date CVs to work from. Upload your "${settings.cv_prefix}…" Word files to the CV bucket`);
     const confirmed = await store.confirmedSkills();
     const custom = await store.customAnswers();
     const name = `${settings.profile.first_name} ${settings.profile.last_name}`.trim();
@@ -163,6 +173,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           add("test_ready");
           await store.setJob(id, "test_ready", { reason: "Filled in, not submitted (test mode)" });
           await log("test_ready", `${job.title}: form filled in, not submitted (test mode)`, { jobId: id, data: { filled: plan.fills.map((f) => f.field.code), left_blank: plan.unknownOptional.map((f) => f.label), ms: since(t0) } });
+          await keepCv("tested", job, t.docx);
           continue;
         }
 
@@ -176,6 +187,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           unclear = 0; add("submitted");
           await store.setJob(id, "submitted", { resultText: r.text });
           await log("submitted", `Applied: ${job.title}${job.agency ? ` (${job.agency})` : ""}`, { jobId: id, data: { ms: since(t0) } });
+          await keepCv("applied", job, t.docx);
         } else if (r.outcome === "rejected") {
           unclear++; add("rejected");
           const why = `JobServe gave the form back: ${r.text.slice(0, 200)}${r.blank?.length ? ` (blank: ${r.blank.join("; ")})` : ""}`;
@@ -187,6 +199,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           const why = "JobServe didn't show a clear confirmation";
           await store.setJob(id, "unconfirmed", { reason: why, resultText: r.text });
           await log("unconfirmed", `${job.title}: ${why}`, { level: "warn", jobId: id, data: { text: r.text } });
+          await keepCv("applied", job, t.docx); // it may well have been sent
           if (unclear >= MAX_UNCLEAR) throw new BlockedError(`${MAX_UNCLEAR} applications in a row weren't confirmed, so the run stopped`);
         }
       } catch (err) {

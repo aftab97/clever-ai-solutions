@@ -9,7 +9,7 @@ everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh wor
 
 1. `cas-api` checks the London clock each minute (`apps/api/src/jobserve/scheduler.ts`) and starts the Cloud Run job
    `cas-jobserve` at each run time. The database lets a slot run once only. (Not Cloud Scheduler: the deploy account can't create it.)
-2. The job (`packages/jobserve/src/run.ts`) copies the base CVs from Google Drive, searches each keyword, reads each job, then its form.
+2. The job (`packages/jobserve/src/run.ts`) copies the base CVs from the CV bucket, searches each keyword, reads each job, then its form.
 3. The CV is tailored, the form filled in and checked, and Apply pressed only in live mode.
 4. `cas-api` emails a summary: applied, not applied and why, questions to answer, form changes.
 
@@ -39,7 +39,9 @@ and company reposted under a new id within 30 days is skipped too.
 
 ## CVs
 
-Google Drive files starting "Aftab Alam CV", shared (viewer) with the job's own account (Terraform output `jobserve_account`).
+Word files starting "Aftab Alam CV" in the private bucket `<project>-jobserve-cvs`, uploaded by Aftab in the Google Cloud console. Uploading a file
+with the same name replaces it; the next run uses it. The CV used for each job is added to it: `applied/<job id>/<title - agency date time>.docx` once sent, `tested/<job id>/…` for a test.
+The job can add files but not change or delete any. Never make this bucket public or commit CVs here: some hold referees' contact details.
 Originals are never changed. The CV whose name matches the job title is used; ties and no matches are settled on the whole advert.
 A CV is only used if its newest jobs are Capgemini then Flexera (`recent_employers`) and it doesn't mention travelling.
 
@@ -79,4 +81,4 @@ It's here temporarily and shares nothing with the product's UI. To move: `packag
 `packages/db/migrations/011_jobserve.sql`, `packages/shared/src/jobserve.ts`, `apps/api/src/jobserve*`, `apps/api/src/ops/jobserve.ts`,
 `apps/api/test/jobserve.test.ts`, `infra/terraform/jobserve.tf`, `.github/workflows/jobserve.yml`. The only hooks in existing files are one line each in
 `admin/routes.ts`, `ops/routes.ts` and `api-server.ts`, the second entry in `build.mjs`, the package line in the `Dockerfile`, exports in the
-`db` and `shared` indexes, and two env vars plus the Drive API in `main.tf`. It borrows the model picker from `@cas/ingest` and email from `apps/api/src/email*.ts`.
+`db` and `shared` indexes, and two env vars in `main.tf`. It borrows the model picker from `@cas/ingest` and email from `apps/api/src/email*.ts`.

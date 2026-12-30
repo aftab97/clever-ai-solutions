@@ -36,13 +36,13 @@ export function cleanSettings(input: Partial<JobserveSettings>, current: Jobserv
   return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, contracts_only: Boolean(input.contracts_only ?? current.contracts_only), cv_prefix, max_per_run, confirmed_focus, recent_employers, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
 }
 
-const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from Google Drive when a run starts
+const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from the CV bucket when a run starts
 
 export async function jobserveAdminRoutes(app: FastifyInstance) {
   app.get("/", async () => {
     const settings = await store.getJobserveSettings();
     const [cvs, runs, jobs, questions, skills] = await Promise.all([store.listCvs(), store.listRuns(10), store.listJobs({ limit: 200 }), store.listQuestions(), store.listSkills()]);
-    return { settings, missing: gaps(settings), cvs, runs, jobs, questions, skills, account: process.env.JOBSERVE_ACCOUNT ?? null };
+    return { settings, missing: gaps(settings), cvs, runs, jobs, questions, skills, cv_bucket: process.env.JOBSERVE_CV_BUCKET ?? null };
   });
 
   app.put<{ Body: Partial<JobserveSettings> }>("/settings", async (req) => {

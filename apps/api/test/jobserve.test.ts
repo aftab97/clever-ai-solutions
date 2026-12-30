@@ -96,11 +96,17 @@ client.detail = detail;
 console.log("✓ live run, no double applications");
 
 // One job by its link: tested as often as he likes, sent once, whatever the usual mode is.
-const one = async (mode: "test" | "live", job: string) => { await startRun({ ...settings, mode }, null, async () => {}, job); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, settings, { client, tailor }); } finally { console.log = log; } };
+const saved: string[] = [];
+let bucketDown = false;
+const saveCv = async (cv: { folder: string; jobId: string; docx: Buffer }) => { if (bucketDown) throw new Error("bucket down"); assert.equal(cv.docx.toString(), "tailored"); saved.push(`${cv.folder}/${cv.jobId}`); return "x"; };
+const one = async (mode: "test" | "live", job: string) => { await startRun({ ...settings, mode }, null, async () => {}, job); const r = (await store.claimRun())!; console.log = () => {}; try { return await runJobserve(r, settings, { client, tailor, saveCv }); } finally { console.log = log; } };
 const P1 = "CCCCCCCCCCCCCCCC01"; presses = 0;
 client.detail = async (id: string) => ({ ...(await detail(J.good)), id, title: `Picked ${id}` });
 assert.deepEqual([(await one("test", P1)).test_ready, (await one("test", P1)).test_ready, presses], [1, 1, 0]);
 assert.deepEqual([(await one("live", P1)).submitted, (await one("live", P1)).submitted, presses], [1, 0, 1]);
+assert.deepEqual(saved, [`tested/${P1}`, `tested/${P1}`, `applied/${P1}`], "the CV used is kept under the job's id");
+bucketDown = true;
+assert.deepEqual([(await one("live", "CCCCCCCCCCCCCCCC02")).submitted, (await store.listRuns(1))[0]!.status], [1, "done"], "a CV that can't be saved doesn't undo an application");
 assert.equal((await call("POST", "/api/admin/jobserve/run", { mode: "live" })).status, 400, "live needs a job");
 
 // A limit per run, and stopping early when the AI service won't answer.

@@ -33,7 +33,7 @@ export interface JobserveSettings {
   contracts_only: boolean;
   /** Most new jobs to deal with in one run; null = no limit. The rest wait for the next run. */
   max_per_run: number | null;
-  /** Google Drive files whose name starts with this are the base CVs. */
+  /** Word files in the CV bucket whose name starts with this are the base CVs. */
   cv_prefix: string;
   /** The newest employers, in order. A CV that doesn't start with these is out of date and never used. */
   recent_employers: string[];

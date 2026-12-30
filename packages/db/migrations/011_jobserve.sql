@@ -4,9 +4,9 @@
 create table jobserve_cvs (
   id uuid primary key default gen_random_uuid(),
   name text not null,                       -- e.g. 'Aftab Alam CV React'; the model picks the closest base CV per job
-  drive_id text unique,                     -- the Google Drive file this is a copy of (refreshed at each run); null = uploaded by hand
+  source_id text unique,                    -- the file in the CV bucket this is a copy of (refreshed at each run); null = uploaded by hand
   modified text,
-  active boolean not null default true,     -- false once the file is no longer shared; kept so old applications still name it
+  active boolean not null default true,     -- false once the file is no longer in the bucket; kept so old applications still name it
   docx bytea not null,
   text text not null,
   created_at timestamptz not null default now()

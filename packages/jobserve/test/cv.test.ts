@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MockLanguageModelV4 } from "ai/test";
 import JSZip from "jszip";
 import { applyChanges, claims, headlineFor, outOfDate, ownTitle, readCv, shortlist, tailorCv, unsupported, workHistory } from "../src/cv";
-import { loadDriveCvs } from "../src/drive";
+import { loadBucketCvs, saveTailoredCv } from "../src/bucket";
 import type { JobDetail } from "../src/client";
 
 const run = (t: string, bold = false) => `<w:r>${bold ? "<w:rPr><w:b/></w:rPr>" : ""}<w:t xml:space="preserve">${t}</w:t></w:r>`;
@@ -113,8 +113,13 @@ assert.match(t.coverLetter, /apply for the React Developer role/, "an untrue let
 console.log("✓ tailoring");
 
 const calls: string[] = [];
-const fake = (async (url: string) => { calls.push(url); return url.includes("?q=") ? Response.json({ files: [{ id: "1", name: "Aftab Alam CV React", mimeType: "application/vnd.google-apps.document", modifiedTime: "x" }, { id: "2", name: "Aftab  Alam CV (Java).docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", modifiedTime: "y" }, { id: "3", name: "Old Aftab Alam CV", mimeType: "application/vnd.google-apps.document", modifiedTime: "z" }] }) : new Response(new Uint8Array(docx)); }) as unknown as typeof fetch;
-const drive = await loadDriveCvs("Aftab Alam CV", async () => ({ token: "t", email: "svc@example.com" }), fake);
-assert.deepEqual(drive.cvs.map((c) => c.name), ["Aftab Alam CV React", "Aftab  Alam CV (Java)"]);
-assert.ok(calls[1]!.includes("/1/export?") && calls[2]!.includes("/2?alt=media"));
-console.log("✓ Google Drive");
+const fake = (async (url: string) => { calls.push(url); return url.includes("alt=media") ? new Response(new Uint8Array(docx)) : Response.json({ items: [{ name: "Aftab Alam CV React.docx", updated: "x" }, { name: "cvs/Aftab_Alam_CV_AI_Developer_.docx", updated: "y" }, { name: "Old Aftab Alam CV.docx", updated: "z" }, { name: "Aftab Alam CV.pdf", updated: "z" }, { name: "applied/A1/Aftab Alam CV React.docx", updated: "z" }] }); }) as unknown as typeof fetch;
+const stored = await loadBucketCvs("Aftab Alam CV", "cvs", async () => "t", fake);
+assert.deepEqual(stored.map((c) => c.name), ["Aftab Alam CV React", "Aftab Alam CV AI Developer"]);
+assert.ok(calls[2]!.includes("/o/cvs%2FAftab_Alam_CV_AI_Developer_.docx?alt=media"));
+await assert.rejects(loadBucketCvs("Aftab Alam CV", "cvs", async () => "t", (async () => new Response("no", { status: 403 })) as unknown as typeof fetch), /wouldn't list its files \(403\)/);
+let sent = "";
+const took = (async (url: string) => { sent = url; return Response.json({}); }) as unknown as typeof fetch;
+assert.equal(await saveTailoredCv({ folder: "applied", jobId: "A1", title: "AI/ML Engineer (React)", agency: "Example Ltd", docx }, "cvs", async () => "t", took, new Date("2027-07-01T11:02:03Z")), "applied/A1/AI ML Engineer React - Example Ltd 2027-07-01 12.02.03.docx");
+assert.ok(sent.includes("ifGenerationMatch=0"), "never replaces a file");
+console.log("✓ CV bucket");

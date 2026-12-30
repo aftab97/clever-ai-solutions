@@ -1,6 +1,6 @@
 # cas-jobserve: Aftab's own JobServe applications (docs/jobserve.md). A Cloud Run job, not a service: it exists only while
 # a run is going. Same image as cas-api, started with dist/jobserve.mjs. cas-api starts it on the London clock.
-# It opens an outside website, so it has its own account that can read only the database URL and the AI keys.
+# It opens an outside website, so it has its own account that can read only the database URL, the AI keys and the CV bucket.
 
 locals {
   jobserve_secrets = [for s in local.mounted_secrets : s if contains(["DATABASE_URL", "OPENAI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "ANTHROPIC_API_KEY"], s)]
@@ -50,6 +50,10 @@ resource "google_cloud_run_v2_job" "jobserve" {
           name  = "EXTRACTION_MODEL"
           value = var.extraction.model
         }
+        env {
+          name  = "JOBSERVE_CV_BUCKET"
+          value = google_storage_bucket.jobserve_cvs.name
+        }
         dynamic "env" {
           for_each = toset(local.jobserve_secrets)
           content {
@@ -66,7 +70,7 @@ resource "google_cloud_run_v2_job" "jobserve" {
     }
   }
 
-  depends_on = [google_secret_manager_secret_iam_member.jobserve_access]
+  depends_on = [google_secret_manager_secret_iam_member.jobserve_access, google_storage_bucket_iam_member.jobserve_reads_cvs]
 }
 
 # cas-api may start it, nothing else.
@@ -78,15 +82,30 @@ resource "google_cloud_run_v2_job_iam_member" "jobserve_starter" {
   member   = "serviceAccount:${google_service_account.api.email}"
 }
 
-# It reads the base CVs from Google Drive as itself: the folder is shared (view only) with this account's email. For that it
-# may mint tokens for its own account, nobody else's. No key file.
-resource "google_service_account_iam_member" "jobserve_signs_for_itself" {
-  service_account_id = google_service_account.jobserve.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${google_service_account.jobserve.email}"
+# The base CVs. Private: they hold personal details, so public access is blocked outright, not just left off.
+# Aftab uploads to it in the Google Cloud console. The job reads them and adds the tailored copies (applied/<job id>/, tested/<job id>/).
+resource "google_storage_bucket" "jobserve_cvs" {
+  name                        = "${var.project_id}-jobserve-cvs"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  versioning { enabled = true } # a CV replaced or deleted by mistake can be brought back
 }
 
-output "jobserve_account" {
-  description = "Share the Google Drive folder holding the base CVs with this address (viewer)"
-  value       = google_service_account.jobserve.email
+resource "google_storage_bucket_iam_member" "jobserve_reads_cvs" {
+  bucket = google_storage_bucket.jobserve_cvs.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.jobserve.email}"
+}
+
+# Create only: replacing or deleting a file needs more than this, so the job can't touch the originals.
+resource "google_storage_bucket_iam_member" "jobserve_adds_cvs" {
+  bucket = google_storage_bucket.jobserve_cvs.name
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.jobserve.email}"
+}
+
+output "jobserve_cv_bucket" {
+  description = "Upload the base CVs (Word files) here"
+  value       = google_storage_bucket.jobserve_cvs.name
 }
