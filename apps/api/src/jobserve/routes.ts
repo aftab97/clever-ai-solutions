@@ -1,4 +1,4 @@
-// Admin API for the Job applications page. Registered inside adminRoutes, so it has the same token check.
+// Admin API for JobServe, used by the JobServe GitHub workflow. Registered inside adminRoutes, so it has the same token check.
 import { jobserve as store, setSetting } from "@cas/db";
 import { readCv } from "@cas/jobserve";
 import { DEFAULT_JOBSERVE_SETTINGS, JOBSERVE_SETTING_KEY, missingProfile, type JobserveProfile, type JobserveSettings } from "@cas/shared";

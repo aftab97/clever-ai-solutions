@@ -46,9 +46,10 @@ export async function startRun(settings: JobserveSettings, slot: string | null, 
 }
 
 async function emailSummary(run: JobserveRun, to: string) {
-  const [jobs, questions, events] = await Promise.all([store.listJobs({ limit: 500, runId: run.id }), store.listQuestions(), store.listEvents({ minutes: 1440, limit: 2000, level: "warn", runId: run.id })]);
+  const [jobs, questions, events, skills] = await Promise.all([store.listJobs({ limit: 500, runId: run.id }), store.listQuestions(), store.listEvents({ minutes: 1440, limit: 2000, level: "warn", runId: run.id }), store.listSkills()]);
   const formChanges = [...new Set(events.filter((e) => e.event === "form_changed").map((e) => String(e.message)))].slice(0, 20);
-  const mail = jobserveRunEmail(run, jobs, questions.filter((q) => q.required && !q.known && !q.answer), formChanges);
+  const mail = jobserveRunEmail(run, jobs, questions.filter((q) => q.required && !q.known && !q.answer), formChanges,
+    skills.filter((s) => s.has === null).slice(0, 30).map((s) => `${s.skill} (${s.times_asked})`));
   const r = await sendEmail({ to, ...mail });
   await store.logEvent({ runId: run.id, level: r.ok ? "info" : "error", event: "email", message: r.ok ? "Summary emailed" : `Summary email failed: ${r.reason}` });
 }

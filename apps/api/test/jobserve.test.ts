@@ -83,6 +83,12 @@ assert.equal((await go()).submitted, 2);
 assert.equal(presses, 2);
 assert.equal((await go()).submitted, 0);
 assert.equal(presses, 2, "never applies twice");
+const J5 = "AAAAAAAAAAAAAAAA05", detail = client.detail;
+client.search = async () => ({ ids: [J5], total: 1 });
+client.detail = async () => ({ ...(await detail(J.good)), id: J5 });
+assert.equal((await go()).submitted, 0);
+assert.equal(presses, 2, "the same job reposted under a new id isn't applied for again");
+client.detail = detail;
 console.log("✓ live run, no double applications");
 
 // Skills he doesn't have on paper are listed, and only usable once he says where he used them.

@@ -210,7 +210,7 @@ resource "google_cloud_run_v2_service" "api" {
         value = "projects/${var.project_id}/locations/${var.region}/jobs/cas-jobserve"
       }
       env {
-        name  = "JOBSERVE_ACCOUNT" # shown in the admin console: share the CV folder with it
+        name  = "JOBSERVE_ACCOUNT" # the account the CV folder is shared with
         value = google_service_account.jobserve.email
       }
       env {

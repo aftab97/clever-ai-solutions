@@ -4,7 +4,7 @@ import { bullets, details, heading, notice, para, renderEmail, type Email, type 
 
 const line = (j: JobserveJob) => `${j.title}${j.agency ? `, ${j.agency}` : ""}${j.location_salary ? ` (${j.location_salary})` : ""}`;
 
-export function jobserveRunEmail(run: JobserveRun, jobs: JobserveJob[], unanswered: JobserveQuestion[], formChanges: string[] = []): Email {
+export function jobserveRunEmail(run: JobserveRun, jobs: JobserveJob[], unanswered: JobserveQuestion[], formChanges: string[] = [], skills: string[] = []): Email {
   const n = (k: string) => run.counts[k] ?? 0;
   const live = run.mode === "live";
   const by = (s: string) => jobs.filter((j) => j.status === s);
@@ -26,6 +26,7 @@ export function jobserveRunEmail(run: JobserveRun, jobs: JobserveJob[], unanswer
       ...list("Questions that need your answer", unanswered.map((q) => `${q.label}${q.options ? ` (${q.options.join(" / ")})` : ""}`)),
       ...list("JobServe's forms have changed", formChanges),
       ...list("Not applied for, and why", jobs.filter((j) => ["needs_answer", "rejected", "error"].includes(j.status)).map((j) => `${line(j)}: ${j.reason ?? ""}`)),
+      ...list("Skills jobs asked for that aren't on your CVs", skills),
       ...list("Applied for", by("submitted").map(line)),
       ...list("Not confirmed: check these on JobServe", by("unconfirmed").map(line)),
       ...list("Ready (test mode, not sent)", by("test_ready").map(line)),

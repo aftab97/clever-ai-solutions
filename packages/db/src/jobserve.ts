@@ -115,6 +115,14 @@ export async function settledJobs(ids: string[], mode: "test" | "live"): Promise
   return new Set(rows.map((r) => r.jobserve_id));
 }
 
+/** The same job reposted under a new id: same title and company, applied for in the last 30 days. Returns the earlier id. */
+export async function appliedToSameJob(id: string, title: string, agency: string | null): Promise<string | null> {
+  const rows = await db()<{ jobserve_id: string }[]>`
+    select jobserve_id from jobserve_jobs where jobserve_id <> ${id} and lower(title) = lower(${title}) and lower(coalesce(agency, '')) = lower(${agency ?? ""})
+      and status in ('submitting', 'submitted', 'unconfirmed') and applied_at > now() - interval '30 days' limit 1`;
+  return rows[0]?.jobserve_id ?? null;
+}
+
 export async function saveJob(j: { id: string; runId: string; title: string; agency: string | null; locationSalary: string | null; jobType: string | null; posted: string | null; description: string; applyMode: string; keywords: string[] }) {
   await db()`
     insert into jobserve_jobs (jobserve_id, run_id, title, agency, location_salary, job_type, posted, description, apply_mode, keywords)

@@ -55,6 +55,7 @@ create table jobserve_jobs (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+create index jobserve_jobs_same on jobserve_jobs (lower(title), lower(agency));
 create index jobserve_jobs_updated on jobserve_jobs (updated_at desc);
 
 -- Every question any form has asked. `answer` is only needed for questions the preset answers don't cover.

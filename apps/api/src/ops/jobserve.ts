@@ -1,5 +1,5 @@
 // /api/ops/jobserve: the JobServe service's own diagnostics, kept apart from the receptionist's logs.
-// Same access rules as the rest of /api/ops. ?redact=1 also masks personal data (used by the jobserve-logs workflow).
+// Same access rules as the rest of /api/ops. ?redact=1 also masks personal data (used by the JobServe workflow).
 import { jobserve as store } from "@cas/db";
 import type { FastifyInstance } from "fastify";
 import { config } from "../config";

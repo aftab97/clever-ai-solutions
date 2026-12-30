@@ -1,8 +1,9 @@
 # JobServe applications (`cas-jobserve`)
 
-Aftab's own job search, kept apart from the receptionist product. Once a day it searches JobServe for jobs posted in the
+Aftab's own job search, kept apart from the receptionist product. Twice a day it searches JobServe for jobs posted in the
 last day, tailors a copy of his closest CV to each one that takes applications on JobServe itself, fills in the form and
-(in live mode) applies. Everything is run from **Job applications** in the admin console.
+(in live mode) applies. Runs at 12:00 and 16:00 London time once switched on, or whenever asked. There's no page for it:
+everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh workflow run jobserve.yml -f action=run`).
 
 ## Flow
 
@@ -27,20 +28,21 @@ last day, tailors a copy of his closest CV to each one that takes applications o
 
 ## Forms that change
 
-Nothing is guessed. A required question without an answer holds that job (`needs_answer`) and appears in the console; answering it once
+Nothing is guessed. A required question without an answer holds that job (`needs_answer`) and appears in the summary email; answering it once
 covers every later form. Before Apply, the form is compared with what we understood: fields we don't know and required ones still blank are
 logged as `form_changed` with a screenshot. If JobServe hands the form back, the job is `rejected` with its message and the blank fields, and is
-tried again next run. `submitting`, `submitted` and `unconfirmed` are never tried again. Three unclear results in a row stop the run.
+tried again next run. `submitting`, `submitted` and `unconfirmed` are never tried again. Three unclear results in a row stop the run. The same title
+and company reposted under a new id within 30 days is skipped too.
 
 ## CVs
 
-Google Drive files starting "Aftab Alam CV", shared (viewer) with the job's own account, whose address is shown in the console.
+Google Drive files starting "Aftab Alam CV", shared (viewer) with the job's own account (Terraform output `jobserve_account`).
 Originals are never changed. The CV whose name matches the job title is used; ties and no matches are settled on the whole advert.
 In the copy: the headline takes the advert's title; the summary, skills and two newest jobs are rewritten towards the advert; older jobs are
 condensed to about two lines; formatting stays.
 
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
-Skills adverts ask for that he hasn't got on paper are listed in the console. Once he says where he used one, it's used from then on.
+Skills adverts ask for that he hasn't got on paper are listed in the logs and summary email. Once he says where he used one, it's used from then on.
 
 ## Reading the logs
 
@@ -53,5 +55,5 @@ Skills adverts ask for that he hasn't got on paper are listed in the console. On
 | `/jobs/<id>` | one job's whole history: form, answers, CV edits, log, page captures |
 | `/snapshots`, `/snapshots/<n>/image` | what the page looked like |
 
-Without a token: `gh workflow run jobserve-logs.yml -f level=warn`, then `gh run view <id> --log` (personal data masked).
+Without a token: `gh workflow run jobserve.yml -f action=logs` (or `-f action=job -f data=<id>`), then `gh run view <id> --log` (personal data masked).
 Logs and page text are kept for good; screenshots for 30 days.

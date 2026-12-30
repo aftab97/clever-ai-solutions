@@ -1,4 +1,4 @@
-// JobServe applications: types and defaults shared by the service, the API and the admin page.
+// JobServe applications: types and defaults shared by the service and the API.
 
 export interface JobserveProfile {
   first_name: string;
@@ -49,7 +49,7 @@ export const CLEARANCE_OPTIONS = [
 export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   enabled: false,
   mode: "test",
-  run_times: ["17:00"],
+  run_times: ["12:00", "16:00"],
   keywords: ["AI", "AWS", "React", "Azure", "GCP"],
   apply_to: "all",
   cv_prefix: "Aftab Alam CV",

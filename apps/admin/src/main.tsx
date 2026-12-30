@@ -7,7 +7,6 @@ import { getToken } from "./lib/api";
 import { BusinessPage } from "./pages/business/BusinessPage";
 import { BusinessesPage } from "./pages/BusinessesPage";
 import { LoginPage } from "./pages/LoginPage";
-import { JobservePage } from "./pages/JobservePage";
 import { NumbersPage } from "./pages/NumbersPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import "./styles.css";
@@ -38,7 +37,6 @@ function App() {
           <Route path="/businesses/:id/:tab?" element={<BusinessPage />} />
           <Route path="/numbers" element={<NumbersPage />} />
           <Route path="/spend" element={<Suspense fallback={null}><SpendPage /></Suspense>} />
-          <Route path="/job-applications" element={<JobservePage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/businesses" replace />} />
         </Route>

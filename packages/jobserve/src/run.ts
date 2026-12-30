@@ -82,6 +82,13 @@ export async function runJobserve(run: { id: string; mode: "test" | "live" }, se
           continue;
         }
         add("onsite");
+        const earlier = await store.appliedToSameJob(id, job.title, job.agency);
+        if (earlier) {
+          add("already_done");
+          await store.setJob(id, "skipped", { reason: `Already applied for this job (${earlier})` });
+          await log("skipped", `${job.title}: reposted, already applied for as ${earlier}`, { jobId: id });
+          continue;
+        }
 
         step = "form";
         const fields = await client.openForm(id);
