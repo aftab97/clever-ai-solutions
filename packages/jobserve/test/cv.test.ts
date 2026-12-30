@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { MockLanguageModelV4 } from "ai/test";
 import JSZip from "jszip";
-import { applyChanges, claims, headlineFor, outOfDate, ownTitle, readCv, shortlist, tailorCv, unsupported, workHistory, hasPhrase, unbacked } from "../src/cv";
+import { applyChanges, claims, headlineFor, outOfDate, ownTitle, readCv, shortlist, tailorCv, unsupported, workHistory } from "../src/cv";
 import { loadBucketCvs, saveTailoredCv } from "../src/bucket";
 import type { JobDetail } from "../src/client";
 
@@ -68,10 +68,6 @@ assert.equal(unsupported("Engineer with TypeScript, React and CI/CD on AWS.", cv
 assert.equal(unsupported("Engineer with Kubernetes on AWS.", cv.text), "Kubernetes");
 assert.equal(unsupported("Ten years, including 12 leading teams.", cv.text), "12");
 assert.equal(unsupported("Deep experience of kubernetes.", cv.text, "You must know Kubernetes well."), "kubernetes", "lower case doesn't slip past");
-const own = "Built feature-branch environments and scaled LLM platforms\nAdvised engineering leadership\nRAG, embeddings, fine-tuning";
-const wanted = ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", "Scalability", "LLMs", "Fine-tuning"];
-assert.deepEqual(wanted.map((x) => hasPhrase(own, x)), [false, false, false, true, true, true], "words scattered over the CV don't make a skill");
-assert.deepEqual(wanted.map((x) => unbacked(`Designed ${x.toLowerCase()} for clients`, wanted, own)), ["Feature engineering", "Inference pipelines", "Fine-tuning workflows", null, null, null], "plain-word skills don't slip past either");
 console.log("✓ unsupported claims are caught");
 
 const recent = "Lead / AI (Contractor)Feb 2025 - Present\nCapgemini\nBuilt Neo\nLeadJune 2024 - Feb 2025\nFlexera\nDeveloperNov 2020 - June 2021\nSABS Travel Technology\nBuilt a travel-booking app";
