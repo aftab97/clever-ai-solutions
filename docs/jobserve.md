@@ -51,6 +51,8 @@ rewritten towards the advert; every job after the two newest is cut to two one-l
 The two newest job titles use whichever title Aftab already uses for that employer in any of his CVs is closest to the advert; never the advert's own title.
 
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
+That includes plain-word skills from the advert ("inference pipelines"), whose words must stand together in the CV. The model gets one more go at refused text;
+after that his own wording stays.
 Skills adverts ask for that he hasn't got on paper are listed in the logs and summary email. Once he says where he used one, it's used from then on.
 
 ## Endpoints: how to run and check it
