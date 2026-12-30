@@ -64,7 +64,7 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   keywords: ["AI", "AWS", "React", "Azure", "GCP", "NodeJS", "Node"],
   apply_to: "all",
   min_fit: 60,
-  always_apply: ["AWS", "Azure", "GCP", "React", "NodeJS", "Frontend", "Full Stack", "Fullstack", "AWS Solutions Architect"], // asked for by Aftab, 30 Dec 2026
+  always_apply: ["AWS", "Azure", "GCP", "React", "NodeJS", "Frontend", "Full Stack", "Fullstack", "AWS Solutions Architect", "AI Developer", "AI Engineer", "AI Solutions Architect", "AI Architect"], // asked for by Aftab, 30 Dec 2026
   contracts_only: true, // asked for by Aftab, 30 Dec 2026
   max_per_run: null,
   cv_prefix: "Aftab Alam CV",

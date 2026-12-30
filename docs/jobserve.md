@@ -15,7 +15,7 @@ everything goes through the **JobServe** GitHub workflow (GitHub app, or `gh wor
 
 ## Which jobs it applies for
 
-With `apply_to: "good_fit"`, the title is checked first. If it names anything in `always_apply` (AWS, Azure, GCP, React, NodeJS, Frontend, Full Stack...),
+With `apply_to: "good_fit"`, the title is checked first. If it names anything in `always_apply` (AWS, Azure, GCP, React, NodeJS, Frontend, Full Stack, AI Engineer...),
 the job is applied for whatever it would score. Other spellings count ("Front-End", "Node.js", "Google Cloud"). Management, sales and business analyst titles
 don't qualify ("Azure Project Manager"): they're judged like the rest. These words are searched for as well as `keywords`.
 

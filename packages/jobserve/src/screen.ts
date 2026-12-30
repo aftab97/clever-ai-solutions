@@ -10,7 +10,7 @@ const plain = (s: string) => ` ${s.toLowerCase()
   .replace(/\bfront[\s-]*end\b/g, "frontend").replace(/\bfull[\s-]*stack\b/g, "fullstack")
   .replace(/\bnode(\s*\.?\s*js)?\b/g, "nodejs").replace(/\breact\s*\.?\s*js\b/g, "react")
   .replace(/\bgoogle cloud( platform)?\b/g, "gcp").replace(/\bamazon web services\b/g, "aws")
-  .replace(/\bsolutions architect\b/g, "solution architect").replace(/[^a-z0-9+#]+/g, " ").trim()} `;
+  .replace(/\bsolutions architect\b/g, "solution architect").replace(/\s-\s|[&,|():;]/g, " | ").replace(/[^a-z0-9+#|]+/g, " ").trim()} `; // "|" keeps "AI & Developer Tooling" from reading as "AI Developer"
 
 /** Not engineering, whatever technology the title names: "Azure Project Manager" is judged like any other job. */
 const NOT_HANDS_ON = /\b(project|programme|program|product|delivery|account|sales) (manager|owner|director|executive)\b|\bbusiness analyst\b|\bscrum master\b/;

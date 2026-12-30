@@ -37,6 +37,7 @@ console.log("✓ judged on all his CVs together");
 const always = DEFAULT_JOBSERVE_SETTINGS.always_apply, named = (t: string) => alwaysApply(t, always);
 for (const [title, want] of [["Senior AWS Developer", "AWS"], ["Azure Integration Engineer - Kafka", "Azure"], ["Google Cloud Engineer", "GCP"], ["React.js Developer", "React"], ["Node Developer", "NodeJS"], ["Node.js Engineer", "NodeJS"],
   ["Front-End Developer", "Frontend"], ["Front End Engineer", "Frontend"], ["Full-Stack Engineer", "Full Stack"], ["FULLSTACK DEVELOPER", "Full Stack"],
+  ["Senior AI Engineer", "AI Engineer"], ["Gen AI Developer", "AI Developer"], ["AI Solution Architect", "AI Solutions Architect"], ["AI Architect", "AI Architect"], ["Access Specialist (AI & Developer Tooling)", null],
   ["Reactor Engineer", null], ["Java Developer", null], ["Azure Project Manager", null], ["AWS Product Owner", null], ["Business Analyst (Azure)", null]] as const) assert.equal(named(title), want, title);
 assert.deepEqual(searchTerms(["AI", "aws", "Node"], ["AWS", "Full Stack"]), ["AI", "aws", "Node", "Full Stack"]);
 console.log("✓ titles that are always applied for");
