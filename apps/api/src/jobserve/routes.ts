@@ -26,10 +26,11 @@ export function cleanSettings(input: Partial<JobserveSettings>, current: Jobserv
   if (!keywords.length || keywords.length > 20) throw bad("Give between 1 and 20 keywords");
   const cv_prefix = String(input.cv_prefix ?? current.cv_prefix).trim();
   if (cv_prefix.length < 3) throw bad("Say how your CV file names start");
+  const confirmed_focus = [...new Set((input.confirmed_focus ?? current.confirmed_focus).map((f) => String(f).trim()).filter(Boolean))].slice(0, 30);
   const mode = input.mode ?? current.mode, apply_to = input.apply_to ?? current.apply_to;
   if (mode !== "test" && mode !== "live") throw bad("Mode must be test or live");
   if (apply_to !== "all" && apply_to !== "good_fit") throw bad("Choose all jobs or good fits");
-  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, cv_prefix, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
+  return { enabled: Boolean(input.enabled ?? current.enabled), mode, apply_to, cv_prefix, confirmed_focus, run_times: [...new Set(times)].sort(), keywords: [...new Set(keywords)], profile: p };
 }
 
 const gaps = (s: JobserveSettings) => missingProfile(s.profile); // CVs come from Google Drive when a run starts

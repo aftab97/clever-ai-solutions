@@ -31,6 +31,8 @@ export interface JobserveSettings {
   apply_to: "all" | "good_fit";
   /** Google Drive files whose name starts with this are the base CVs. */
   cv_prefix: string;
+  /** Kinds of work Aftab has confirmed he did in both of his two newest jobs. Shown in brackets after those job titles when an advert asks for them. */
+  confirmed_focus: string[];
   profile: JobserveProfile;
 }
 
@@ -53,6 +55,7 @@ export const DEFAULT_JOBSERVE_SETTINGS: JobserveSettings = {
   keywords: ["AI", "AWS", "React", "Azure", "GCP"],
   apply_to: "all",
   cv_prefix: "Aftab Alam CV",
+  confirmed_focus: ["AI", "AWS", "React", "Azure", "GCP"], // confirmed by Aftab, 30 Dec 2026
   profile: {
     first_name: "", last_name: "", email: "", mobile: "", home_phone: "", address: "", country: "United Kingdom",
     notice: "", salary: null, hourly_rate: null, travel_miles: null, work_status: "",

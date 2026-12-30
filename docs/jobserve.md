@@ -38,7 +38,9 @@ and company reposted under a new id within 30 days is skipped too.
 
 Google Drive files starting "Aftab Alam CV", shared (viewer) with the job's own account (Terraform output `jobserve_account`).
 Originals are never changed. The CV whose name matches the job title is used; ties and no matches are settled on the whole advert.
-In the copy: the headline takes the advert's title; the summary, skills and two newest jobs are rewritten towards the advert; older jobs are
+In the copy: the headline takes the advert's title; the two newest job titles stay as they are, with a focus in brackets when the advert
+asks for something in `confirmed_focus` (AI, AWS, React, Azure, GCP: Aftab confirmed he did all of these in both jobs), such as
+"Technical Lead (AWS Development)"; past titles are never replaced with the advert's; the summary, skills and two newest jobs are rewritten towards the advert; older jobs are
 condensed to about two lines; formatting stays.
 
 **Nothing untrue goes out.** Code, not the model, throws away any rewrite naming a skill, product or number that isn't in the CV or confirmed.
