@@ -10,7 +10,7 @@ if (!process.env.CHROMIUM_PATH && !process.env.PLAYWRIGHT_BROWSERS_PATH) { conso
 
 const A = "A".repeat(17) + "1", B = "B".repeat(17) + "2";
 const pad = `<!--${"x".repeat(600)}-->`;
-let submitted = "", blocked = false, changed = false, giveBack = false;
+let submitted = "", blocked = false, changed = false, giveBack = false, looks = 0;
 const page = (body: string) => `<!doctype html><html><head><title>JobServe</title></head><body>${body}${pad}</body></html>`;
 const q = (code: string, label: string, required: boolean, input: string) =>
   `<div class="questionblock"><span class="questionText">${label} <span class="qmand">${required ? "*" : ""}</span></span><div class="questionInput">${input.replace("NAME", `name="r$${code}_ans" id="${code}_ans"`)}</div></div>`;
@@ -24,12 +24,16 @@ const server = createServer((req, res) => {
       if (req.method === "GET") return html(page(`<form method="post"><input id="txtKey" name="k"><select id="selAge" name="age"><option value="7">7<option value="1">1</select>
         <select id="selJType" name="t"><option value="15">Any<option value="1">P<option value="2">C<option value="3">CP<option value="8">T</select><input type="hidden" id="currentView" name="view" value=""><input type="submit" id="btnSearch" value="Search"></form>`));
       const f = new URLSearchParams(body);
-      res.writeHead(302, { location: `/gb/en/JobSearch.aspx?k=${f.get("view") ? f.get("k") : ""}&age=${f.get("age")}` });
+      res.writeHead(302, { location: `/gb/en/JobSearch.aspx?k=${f.get("view") ? f.get("k") : ""}&age=${f.get("age")}&t=${f.get("t")}` });
       return res.end();
     }
     if (url.pathname === "/gb/en/JobSearch.aspx") {
       const k = url.searchParams.get("k");
       assert.equal(url.searchParams.get("age"), "1");
+      const type = url.searchParams.get("t"), radio = (t: string | null) => `<input type="radio" name="RDOJOBTYPE" value="${t}" checked>`;
+      // Seen on the real site: the heading is right, but first the list and then the job type are everyone's.
+      if (k === "Node" && ++looks < 3) return html(page(`<h2>1 jobs for Node</h2>${radio(looks === 1 ? type : "15")}<input type="hidden" id="jobIDs" value="${looks === 1 ? `${A}#${B}` : B}">`));
+      if (k === "Node") return html(page(`<h2>1 jobs for Node</h2>${radio(type)}<input type="hidden" id="jobIDs" value="${type === "2" ? A : B}">`));
       return html(page(k ? `<h2>2 jobs for ${k}</h2><input type="hidden" id="jobIDs" value="${A}#${B}">` : `<h2>2,460 jobs found</h2>`));
     }
     if (url.pathname === "/hAbc1") return html(page(`<input type="hidden" id="jidval" value="${A}">`));
@@ -59,6 +63,7 @@ const client = new JobserveClient({ base: `http://localhost:${(server.address() 
 try {
   await client.open();
   assert.deepEqual(await client.search("AWS"), { ids: [A, B], total: 2 }, "keyword registers even when the page's hidden setting is blank");
+  assert.deepEqual([await client.search("Node", true), looks], [{ ids: [A], total: 1 }, 3], "contracts only, and unfiltered results are refused");
   const job = await client.detail(A);
   assert.deepEqual([job.title, job.agency, job.applyMode, job.locationSalary], ["React Developer", "Example Ltd", "onsite", "London - £500"]);
   assert.equal((await client.detail(B)).applyMode, "external");

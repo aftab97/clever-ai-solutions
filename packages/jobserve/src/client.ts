@@ -129,7 +129,10 @@ export class JobserveClient {
           const m = body.match(/([\d,]+) jobs? for ([^\n]*)/i);
           if (m && m[2]!.toLowerCase().includes(keyword.toLowerCase())) {
             const raw = String(await page.evaluate("(document.getElementById('jobIDs') || {}).value || ''"));
-            return { ids: [...new Set(raw.match(JOB_ID) ?? [])], total: Number(m[1]!.replace(/,/g, "")) };
+            const ids = [...new Set(raw.match(JOB_ID) ?? [])], total = Number(m[1]!.replace(/,/g, ""));
+            // The heading can be right while the list or the job type isn't: more jobs than it counted means unfiltered results.
+            const type = await page.evaluate("(document.querySelector('input[name=RDOJOBTYPE]:checked') || {}).value");
+            if (ids.length <= total && (type == null || type === jobType)) return { ids, total };
           }
           if (/no jobs (were )?(found|match)|\b0 jobs\b/i.test(body)) return { ids: [], total: 0 };
         }
