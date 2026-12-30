@@ -26,21 +26,21 @@ console.log("✓ bands and options");
 
 const email = f("Q0006", "Email Address", true), work = f("Q0133", "Select your working status in the UK", true, WORK);
 const standard = [email, work, f("CV", "CV", true), f("Q0001", "First Name"), f("Q0009", "Availability/Notice", false, ["Immediate", "1 Month"]), f("Q0015", "Hourly Rate GBP", false, HOURLY), f("Q0007", "Home Telephone"), f("COVER_TEXT", "Covering letter")];
-let p = planForm(standard, profile, {}, "Dear Hiring Manager");
-assert.deepEqual(Object.fromEntries(p.fills.map((x) => [x.field.code, x.value])), { Q0006: "sam@example.com", Q0133: "UK Citizen", Q0001: "Sam", Q0009: "1 Month", Q0015: "£65 - £80 Per Hour", COVER_TEXT: "Dear Hiring Manager" });
+let p = planForm(standard, profile, {});
+assert.deepEqual(Object.fromEntries(p.fills.map((x) => [x.field.code, x.value])), { Q0006: "sam@example.com", Q0133: "UK Citizen", Q0001: "Sam", Q0009: "1 Month", Q0015: "£65 - £80 Per Hour" });
 assert.equal(p.missing.length + p.unknownOptional.length, 0, "blank optional answers are left alone");
 
-p = planForm([email, f("Q0142", "Describe your level of Security clearance in the UK", true, CLEAR)], profile, {}, "");
+p = planForm([email, f("Q0142", "Describe your level of Security clearance in the UK", true, CLEAR)], profile, {});
 assert.equal(p.fills[1]!.value, "None but prepared to undertake security clearance");
 
-p = planForm([email, f("Q1002", "What qualifies you to work in the UK?", true, ["UK/EU Citizen", "Sponsorship required"]), f("Q1969", "First Name", true), f("Q1970", "Surname", true)], profile, {}, "");
+p = planForm([email, f("Q1002", "What qualifies you to work in the UK?", true, ["UK/EU Citizen", "Sponsorship required"]), f("Q1969", "First Name", true), f("Q1970", "Surname", true)], profile, {});
 assert.deepEqual(p.fills.map((x) => x.value), ["sam@example.com", "UK/EU Citizen", "Sam", "Example"]);
 
 // Something new: required holds the job, optional is left blank, and a saved answer covers it next time.
 const novel = f("Q4242", "Do you hold a driving licence?", true, ["Yes", "No"]);
-p = planForm([email, novel, f("Q5000", "Twitter handle")], profile, {}, "");
+p = planForm([email, novel, f("Q5000", "Twitter handle")], profile, {});
 assert.deepEqual([p.missing.map((x) => x.code), p.unknownOptional.map((x) => x.code)], [["Q4242"], ["Q5000"]]);
-assert.equal(planForm([novel], profile, { "Q4242|Do you hold a driving licence?": "Yes" }, "").fills[0]!.value, "Yes");
+assert.equal(planForm([novel], profile, { "Q4242|Do you hold a driving licence?": "Yes" }).fills[0]!.value, "Yes");
 assert.equal(isKnown(f("Q0001", "Favourite colour", true)), false, "a reused code with a new question isn't trusted");
-assert.equal(planForm([f("Q0133", "Select your working status in the UK", true, ["Something new"])], profile, {}, "").missing.length, 1, "changed options hold the job");
+assert.equal(planForm([f("Q0133", "Select your working status in the UK", true, ["Something new"])], profile, {}).missing.length, 1, "changed options hold the job");
 console.log("✓ form plans");

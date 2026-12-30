@@ -68,7 +68,7 @@ const client = {
   snapshot: async (image: boolean) => ({ url: "https://www.jobserve.com/x", title: "JobServe", text: "page text", screenshot: image ? Buffer.from("jpg") : null }),
 };
 const cvId = (await store.listCvs()).find((c) => c.name === "React")!.id;
-const tailor = async () => ({ cvId, fit: 70, fitReason: "ok", docx: Buffer.from("tailored"), changes: [], rejected: [], coverLetter: "Dear Hiring Manager", headline: null, skills: { covered: ["React"], dropped: [], missing: ["Kubernetes"] } });
+const tailor = async () => ({ cvId, fit: 70, fitReason: "ok", docx: Buffer.from("tailored"), changes: [], rejected: [], headline: null, skills: { covered: ["React"], dropped: [], missing: ["Kubernetes"] } });
 const settings = await store.getJobserveSettings();
 const log = console.log; console.log = () => {};
 const counts = await runJobserve(run, settings, { client, tailor });
@@ -177,7 +177,7 @@ assert.equal(hist.job.answers.Q0006, "sam@example.com");
 assert.deepEqual(hist.events.map((e: { event: string }) => e.event).filter((e: string) => e !== "form_changed").slice(0, 4), ["form", "cv", "applying", "unconfirmed"]);
 assert.equal(hist.snapshots[0].has_screenshot, true);
 const masked = await app.inject({ method: "GET", url: `/api/ops/jobserve/jobs/${many[0]}?redact=1`, headers });
-assert.ok(!masked.body.includes("sam@example.com") && !masked.body.includes("Dear Hiring"));
+assert.ok(!masked.body.includes("sam@example.com"));
 assert.equal((await app.inject({ method: "GET", url: `/api/ops/jobserve/snapshots/${hist.snapshots[0].id}/image`, headers })).headers["content-type"], "image/jpeg");
 console.log("✓ logs, job history and page captures");
 

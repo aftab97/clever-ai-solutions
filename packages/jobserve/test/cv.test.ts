@@ -100,7 +100,6 @@ const tailorReply = (firstBullet: string) => ({
     { job: 1, bullets: [firstBullet, "Rolled out GraphQL across the stack.", "Shipped Kubernetes and Terraform for the platform.", "Mentored three engineers on React patterns.", "Set up CI/CD in GitHub Actions."] },
     { job: 2, bullets: ["Built payment pages in TypeScript and React.", "Migrated the old stack with no downtime."] },
   ],
-  cover_letter: "Dear Hiring Manager,\n\nI'd like to apply for the React Developer role.\n\nKind regards,\nSam Example",
 });
 let asks = 0;
 const replies = [JSON.stringify(extractionReply), JSON.stringify(tailorReply("Led a team building a React design system used by every squad."))];
@@ -115,7 +114,6 @@ assert.match(out, /React Developer\s*Feb 2025 - Present\nExample Travel Limited/
 assert.match(out, /React Developer\s*Jan 2023 - Jan 2025\nExample Finance Limited/);
 assert.match(out, /Mentored three engineers/, "up to five bullets per newest job");
 assert.match(out, /Example Retail Limited\nBuilt the product pages in React/, "older job's own bullets stay word-for-word");
-assert.match(t.coverLetter, /React Developer role/, "cover letter stands as the model wrote it");
 console.log("✓ tailoring");
 
 const calls: string[] = [];

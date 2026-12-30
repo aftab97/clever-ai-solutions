@@ -129,9 +129,7 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
           counts.form_changes! += changed.length;
           await log("form_changed", `${job.title}: ${changed.map((c) => `${c.what}: "${c.label}"`).join("; ")}`, { level: "warn", jobId: id, data: { changes: changed } });
         }
-        const { missing } = planForm(fields, settings.profile, custom, "");
-        // A required covering letter is written later, so it isn't a missing answer.
-        const unanswered = missing.filter((f) => f.code !== "COVER_TEXT");
+        const { missing: unanswered } = planForm(fields, settings.profile, custom);
         if (unanswered.length) {
           add("needs_answer");
           const q = unanswered.map((f) => f.label).join("; ");
@@ -144,8 +142,8 @@ export async function runJobserve(run: { id: string; mode: "test" | "live"; only
         const t = await tailor(job, cvs, name, confirmed, settings.confirmed_focus);
         cvFailures = 0;
         await store.recordMissingSkills(id, t.skills.missing);
-        const plan = planForm(fields, settings.profile, custom, t.coverLetter);
-        await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, coverLetter: t.coverLetter, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
+        const plan = planForm(fields, settings.profile, custom);
+        await store.saveApplication(id, { cvId: t.cvId, fit: t.fit, docx: t.docx, changes: t.changes, skills: t.skills, form: fields, answers: Object.fromEntries(plan.fills.filter((f) => f.field.code !== "COVER_TEXT").map((f) => [f.field.code, f.value])) });
         await log("cv", `${job.title}: CV tailored, ${t.changes.length} paragraphs changed, ${t.rejected.length} rejected, fit ${t.fit}`, { jobId: id, data: { fit: t.fit, fit_reason: t.fitReason, base_cv: cvs.find((c) => c.id === t.cvId)?.name, headline: t.headline, skills: t.skills, rejected: t.rejected.map((r) => r.reason) } });
         if (settings.apply_to === "good_fit" && t.fit < FIT_THRESHOLD) {
           add("skipped");

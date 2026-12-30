@@ -53,7 +53,7 @@ const server = createServer((req, res) => {
         ${changed ? `<div class="newpanel"><label>Do you hold a driving licence? *</label><input type="text" id="licence" name="licence"></div>` : ""}
         ${giveBack && req.method === "POST" ? `<span class="error">Please answer all required questions</span>` : ""}
         <a id="btn1" href="javascript:document.getElementById('appForm').submit()">Apply</a>
-        <div id="cpApp2">${q("Q0001", "First Name", false, `<input type="text" NAME>`)}</div></form>`));
+        <div id="cpApp2">${q("Q0001", "First Name", false, `<input type="text" NAME>`)}</div><input type="hidden" id="pressed" name="pressed" value="top"><a id="btn2" href="javascript:document.getElementById('pressed').value='bottom';document.getElementById('appForm').submit()">Apply</a></form>`));
     }
     html(page("not found"), 404);
   });
@@ -78,7 +78,7 @@ try {
   const fields = await client.openForm(A);
   assert.deepEqual(fields.map((f) => [f.code, f.label, f.required]), [["Q0006", "Email Address", true], ["Q0133", "Select your working status in the UK", true], ["Q0001", "First Name", false], ["CV", "CV", true], ["COVER_TEXT", "Covering letter", false]]);
   const profile = { ...DEFAULT_JOBSERVE_SETTINGS.profile, first_name: "Sam", last_name: "Example", email: "sam@example.com", work_status: "UK Citizen" };
-  const plan = planForm(fields, profile, {}, "Dear Hiring Manager\n\nHello");
+  const plan = planForm(fields, profile, {});
   assert.deepEqual(await client.fill(plan, { filename: "Sam Example CV.docx", docx: Buffer.from("cv") }), []);
   assert.equal(submitted, "", "filling in never submits");
   assert.deepEqual(await client.check(), { blank: [], unrecognised: [] }, "nothing missed on a normal form");
@@ -86,12 +86,14 @@ try {
   assert.ok(snap.screenshot!.length > 1000 && snap.text.includes("Email Address"));
   assert.equal((await client.submit()).outcome, "submitted");
   assert.match(submitted, /sam@example\.com[\s\S]*UK Citizen[\s\S]*filename="Sam Example CV\.docx"/);
+  assert.match(submitted, /name="txtCov"\r\n\r\nDear Sir\/Madam\r\n/, "JobServe's own letter is left as it is");
+  assert.match(submitted, /name="pressed"\r\n\r\nbottom/, "the lower Apply is the one pressed");
   assert.match(submitted, /name="referralSource"\r\n\r\n\r\n/, "a field nobody can see is left as it was");
   console.log("✓ form read, filled in and sent");
 
   // JobServe adds a field in a layout we've never seen: noticed before Apply, and explained if the form comes back.
   changed = giveBack = true;
-  await client.fill(planForm(await client.openForm(A), profile, {}, "Hello"), { filename: "x.docx", docx: Buffer.from("cv") });
+  await client.fill(planForm(await client.openForm(A), profile, {}), { filename: "x.docx", docx: Buffer.from("cv") });
   assert.deepEqual(await client.check(), { blank: ["Do you hold a driving licence?"], unrecognised: ["Do you hold a driving licence?"] });
   const back = await client.submit();
   assert.deepEqual([back.outcome, back.text], ["rejected", "Please answer all required questions"]);

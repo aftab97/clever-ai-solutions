@@ -83,17 +83,14 @@ export const isKnown = (f: FormField) => /^(CV|COVER_)/.test(f.code) || !!KNOWN[
 export type CustomAnswers = Record<string, string>;
 export const questionKey = (f: Pick<FormField, "code" | "label">) => `${f.code}|${f.label}`;
 
-export function planForm(fields: FormField[], profile: JobserveProfile, custom: CustomAnswers, coverLetter: string): FormPlan {
+export function planForm(fields: FormField[], profile: JobserveProfile, custom: CustomAnswers): FormPlan {
   const plan: FormPlan = { fills: [], missing: [], unknownOptional: [] };
   for (const field of fields) {
-    if (field.code === "CV" || field.code === "COVER_FILE") continue; // the CV is attached by the client; the letter goes in the text box
+    if (/^(CV|COVER_FILE|COVER_TEXT)$/.test(field.code)) continue; // the client attaches the CV; JobServe's own short letter, already in the box, is left as it is
     let value: string | null = null;
-    if (field.code === "COVER_TEXT") value = coverLetter;
-    else {
-      const own = custom[questionKey(field)];
-      if (own?.trim()) value = field.options ? pickOption(field.options, own) : own.trim();
-      else if (isKnown(field)) value = KNOWN[field.code]!.answer(profile, field);
-    }
+    const own = custom[questionKey(field)];
+    if (own?.trim()) value = field.options ? pickOption(field.options, own) : own.trim();
+    else if (isKnown(field)) value = KNOWN[field.code]!.answer(profile, field);
     if (value) plan.fills.push({ field, value: field.maxLength ? value.slice(0, field.maxLength) : value });
     else if (field.required) plan.missing.push(field);
     else if (!isKnown(field)) plan.unknownOptional.push(field);
