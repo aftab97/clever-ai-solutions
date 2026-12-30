@@ -39,6 +39,8 @@ jobs:
         env:
           PROJECT: ${{ vars.GCP_PROJECT_ID }}
           DB_POOL_SIZE: "1"
+          EXTRACTION_PROVIDER: openai
+          EXTRACTION_MODEL: gpt-6-luna
         run: |
           set -euo pipefail
           DATABASE_URL="$(gcloud secrets versions access latest --secret=DATABASE_URL_DIRECT --project "$PROJECT")"; echo "::add-mask::$DATABASE_URL"
