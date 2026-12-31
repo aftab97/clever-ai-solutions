@@ -1,28 +1,19 @@
 name: JobServe
 
-# Runs and checks the JobServe service (docs/jobserve.md) from the GitHub app, or by Claude with `gh workflow run`.
-#   run      start a run now, exactly like a scheduled one
-#   test-job do one job, stop before Apply      data = its JobServe link
-#   send-job do one job and really apply        data = its JobServe link
-#   logs     recent log, runs and jobs (personal data masked)
-#   job      one job's whole history            data = its JobServe id
-#   settings change settings                    data = JSON, e.g. {"mode":"live"}
-#   skill    confirm a skill                    data = {"key":"kubernetes","has":true,"where_used":"..."}
-#   question answer a form question             data = {"code":"Q9999","label":"...","answer":"..."}
-# `data` can hold personal details: it's read from the event file and never printed.
-
+# One-off, not for merging: collects the CVs sent and their adverts for a check. Reads only.
+# What it collects holds personal details, so it is encrypted before upload and deleted afterwards.
 on:
   workflow_dispatch:
     inputs:
-      action: { description: "What to do", type: choice, options: [run, test-job, send-job, logs, job, settings, skill, question], default: run }
-      data: { description: "Only for test-job, send-job, job, settings, skill and question", default: "" }
+      action: { description: "Unused", default: "" }
+      data: { description: "Unused", default: "" }
 
 permissions:
   contents: read
   id-token: write
 
 jobs:
-  jobserve:
+  collect:
     runs-on: ubuntu-latest
     steps:
       - uses: google-github-actions/auth@v2
@@ -30,29 +21,53 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SA }}
       - uses: google-github-actions/setup-gcloud@v2
-      - name: JobServe
+      - name: Collect (reads only)
         env:
           PROJECT: ${{ vars.GCP_PROJECT_ID }}
           REGION: ${{ vars.GCP_REGION }}
         run: |
           set -euo pipefail
-          ACTION="$(jq -r .inputs.action "$GITHUB_EVENT_PATH")"
+          mkdir -p out/bucket out/jobs out/cv
+          cat > cert.pem <<'C'
+          -----BEGIN CERTIFICATE-----
+          MIIEATCCAmmgAwIBAgIUQybEWLbxsTs4eC/nx1fkbeoI+UEwDQYJKoZIhvcNAQEL
+          BQAwEDEOMAwGA1UEAwwFYXVkaXQwHhcNMjYxMjMxMDExMDIyWhcNMjcwMTAyMDEx
+          MDIyWjAQMQ4wDAYDVQQDDAVhdWRpdDCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCC
+          AYoCggGBALp15PhMTBYnS3PLWdND2Vd1OclY93ituY5V2kdd2lJUh++Td1BK8pwH
+          UQS2JJg0+7iC37a75SFTQaYaY+jx5rNiTgB0Ko++P5dWJZjyilhfP7iEfsYVGhZF
+          NslYrG+grN8k9i8yA40Eogfh8MYiiECX7Smx0nCPp/n3vxSCQzhi+msLgx5kxy3t
+          kWGsHwACwUM4BejfFKR2QF+Gn8bKMqAIRRzGK4lYeueRqZehLGoUOVkuAswjAgVz
+          lafslQT4zvm8ln7ZzYHVcCD/z8Eq2wBlNh0c5eTCkxURDjz9rPEE4D9RQyvXQ8Ft
+          y9sdTCMzIJr3cS5EhzBIeljWJycdonklnFYw5T0X9VV8czmxMtGcY14WzyT/NJ/z
+          N28Xl3FOKHybfJbdr5HFxiAGyzql7eAxfsS0RKzGJknML9MLTUaP2gsWYA2XLknV
+          yJQF7PSCnj7w8ymcP3WAN/y/EIKole/B1T77Qo97gjpNXtZsvVvMArEL2BKCDcV9
+          GReHgJcv7wIDAQABo1MwUTAdBgNVHQ4EFgQU4SgT2OFkBWoYlY7eF8Lb/iwwWQsw
+          HwYDVR0jBBgwFoAU4SgT2OFkBWoYlY7eF8Lb/iwwWQswDwYDVR0TAQH/BAUwAwEB
+          /zANBgkqhkiG9w0BAQsFAAOCAYEAqOhGyiiZJ3l/BEcHsKbROMYs5vbK+qEZ8TD1
+          IDvLSpScbG0LGYbN+b4xnl62z0V4L3DBT53tZM68+GaNaLwB81QHdvV8F36B3c/j
+          tUQOs6sGK3U1TEvyQXJ1svsqACQDC9KPayp0sx5fsfD5YZGf0yML2dj1hfPE22jp
+          1IF0gcbkrJ5kp1FODthMrdQbmetLhTZfGjLLCyzUsGqtbYR0w39x14L3citdUWDo
+          /6rypZCPIx4txYgR4OLTSpNDR+QDQFxrnFkpb5KBPus6DnY/ep3lmf0wBNsBbZqE
+          kzK7mKnucZM9aklvYklXBa6JOHYr6rAumXrsCB2Ydb7H8NCuTcusLKd78uQ4qzBd
+          ySFUv/nwRSU+Bph5OSNsZ49X/0GEq6/9Q7dfS1aEIxPvByYDeuyfTMYwxgo0dLpY
+          j/spAlvF+ah6P/x0dEO95pT+HBjE4mgPpqj9irZ0f1bX5pvkO4xplwQr2neHsW9E
+          fkVnw9LZ0YkbTxvUCnVfkTXioEJT
+          -----END CERTIFICATE-----
+          C
+          gcloud storage cp -r "gs://$PROJECT-jobserve-cvs/applied" out/bucket/ >/dev/null 2>/tmp/err || { echo "bucket: $(tail -c 300 /tmp/err)"; }
+          echo "bucket files: $(find out/bucket -type f | wc -l)"
           TOKEN="$(gcloud secrets versions access latest --secret=ADMIN_TOKEN --project "$PROJECT")"
           echo "::add-mask::$TOKEN"
           URL="$(gcloud run services describe cas-api --project "$PROJECT" --region "$REGION" --format='value(status.url)')"
-          jq -r .inputs.data "$GITHUB_EVENT_PATH" > /tmp/data
-          call() { # method path [body file]; prints the error message, never the body sent
-            code="$(curl -sS -o /tmp/out -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" ${3:+-H "Content-Type: application/json" --data-binary "@$3"} "$URL$2")"
-            [ "$code" -lt 400 ] || { echo "::error::$(jq -r '.error // "failed"' /tmp/out) ($code)"; exit 1; }
-          }
-          case "$ACTION" in
-            run) echo '{}' > /tmp/empty; call POST /api/admin/jobserve/run /tmp/empty; echo "Started run $(jq -r .id /tmp/out)" ;;
-            test-job|send-job)
-              jq -Rs --arg mode "$([ "$ACTION" = send-job ] && echo live || echo test)" '{job: gsub("\\s+"; ""), mode: $mode}' /tmp/data > /tmp/body
-              call POST /api/admin/jobserve/run /tmp/body; jq . /tmp/out ;;
-            logs) call GET "/api/ops/jobserve?redact=1&minutes=1440"; jq . /tmp/out ;;
-            job) ID="$(tr -cd '0-9A-F' < /tmp/data)"; call GET "/api/ops/jobserve/jobs/$ID?redact=1"; jq . /tmp/out ;;
-            settings) call PUT /api/admin/jobserve/settings /tmp/data; echo "Saved"; jq '{enabled, mode, run_times, apply_to, min_fit, always_apply, contracts_only, keywords}' /tmp/out ;;
-            skill) call PUT /api/admin/jobserve/skills /tmp/data; echo "Saved" ;;
-            question) call PUT /api/admin/jobserve/questions /tmp/data; echo "Saved" ;;
-          esac
+          get() { curl -sS -f -H "Authorization: Bearer $TOKEN" "$URL$1"; }
+          get "/api/ops/jobserve?redact=1&minutes=2880" > out/logs.json
+          for id in $(jq -r '.jobs[] | select(.status=="submitted" or .status=="unconfirmed" or .status=="submitting") | .jobserve_id' out/logs.json); do
+            get "/api/ops/jobserve/jobs/$id?redact=1" > "out/jobs/$id.json" || echo "no history for $id"
+            get "/api/admin/jobserve/jobs/$id/cv" > "out/cv/$id.json" || echo "no CV for $id"
+          done
+          echo "jobs: $(ls out/jobs | wc -l), CVs: $(ls out/cv | wc -l)"
+          tar czf out.tgz out
+          openssl cms -encrypt -binary -aes256 -in out.tgz -outform DER -out out.enc cert.pem
+          rm -rf out out.tgz
+      - uses: actions/upload-artifact@v4
+        with: { name: audit, path: out.enc, retention-days: 1 }
